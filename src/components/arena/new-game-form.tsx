@@ -212,7 +212,15 @@ export function NewGameForm() {
               <Input type="number" value={capital} onChange={(event) => setCapital(Number(event.target.value))} />
             </Field>
             <Field label="Currency">
-              <select className="h-8 rounded-lg border border-input bg-transparent px-2" value={currency} onChange={(event) => setCurrency(event.target.value as "USD" | "JPY")}>
+              <select
+                className="h-8 rounded-lg border border-input bg-transparent px-2"
+                value={currency}
+                onChange={(event) => {
+                  const next = event.target.value as "USD" | "JPY";
+                  setCurrency(next);
+                  setCapital(next === "JPY" ? 10000000 : 100000);
+                }}
+              >
                 <option value="USD">USD</option>
                 <option value="JPY">JPY</option>
               </select>
@@ -263,7 +271,7 @@ export function NewGameForm() {
         </Card>
       ) : (
         <p className="text-sm text-muted-foreground">
-          Quick start uses {currency} {capital.toLocaleString()}, {sessions} sessions, medium volatility, and SAM Ltd. as the rival.
+          Quick start uses {currency} {capital.toLocaleString()}, {sessions} sessions ending {endDate}, medium volatility, and both SAM Ltd. and JAS CORP as rivals.
         </p>
       )}
 

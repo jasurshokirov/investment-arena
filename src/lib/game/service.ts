@@ -6,6 +6,7 @@ import { convertPrice, loadStartingQuotes } from "../data/quotes";
 import { addTradingDays, todayUtc, tradingDaysInclusive } from "../engines/calendar";
 import { generateModelEvents, type GeneratedEvent } from "../engines/events";
 import { openingBars, simulateSessionPrices } from "../engines/pricing";
+import { decideJas } from "../engines/jas";
 import { decideSamDeterministic } from "../engines/sam";
 import { maxDrawdownPct, scorePortfolio } from "../engines/scoring";
 import {
@@ -97,6 +98,7 @@ export async function createGame(viewer: Viewer, input: CreateGameInput): Promis
   const sessionId = id();
   const playerPortfolio = id();
   const samPortfolio = id();
+  const jasPortfolio = id();
   const seed = id();
   const fx = input.baseCurrency === "JPY" ? bundle.fxUsdJpy : 1;
   const assets = tickers.map((ticker) => assetOrGeneric(ticker, bundle.quotes[ticker]?.name));
@@ -214,6 +216,7 @@ export async function createGame(viewer: Viewer, input: CreateGameInput): Promis
     for (const [portfolioId, participant, name] of [
       [playerPortfolio, "player", viewer.name || "You"],
       [samPortfolio, "sam", "SAM Ltd."],
+      [jasPortfolio, "jas", "JAS CORP"],
     ] as const) {
       await tx.query(
         `insert into portfolios (id, game_id, participant, display_name) values ($1,$2,$3,$4)`,
@@ -236,7 +239,7 @@ export async function createGame(viewer: Viewer, input: CreateGameInput): Promis
     }
   });
 
-  await runSamTurn(gameId, sessionId);
+  await runCompetitorTurns(gameId, sessionId);
   await snapshotRisk(gameId, sessionId);
   return gameId;
 }
@@ -265,7 +268,7 @@ export async function placeOrder(
   if ((quantity == null || quantity <= 0) && input.notional && input.notional > 0) {
     quantity = input.notional / marketPrice;
   }
-  if (!quantity || quantity <= 0) throw new Error("Enter a quantity or cash amount.");
+  if (!quantity || !Number.isFinite(quantity) || quantity <= 0) throw new Error("Enter a quantity or cash amount.");
 
   const portfolio = await portfolioByParticipant(gameId, "player");
   await executePortfolioOrder({
@@ -487,7 +490,7 @@ export async function advanceGame(viewer: Viewer, gameId: string): Promise<GameV
       `select id from market_sessions where game_id = $1 and session_index = $2`,
       [gameId, nextIndex],
     );
-    await runSamTurn(gameId, opened[0].id);
+    await runCompetitorTurns(gameId, opened[0].id);
     await refreshEquity(gameId, opened[0].id);
     await snapshotRisk(gameId, opened[0].id);
     void tradable;
@@ -558,10 +561,17 @@ export async function getGameView(viewer: Viewer, gameId: string): Promise<GameV
     [gameId],
   );
 
+  if (game.status === "active" || game.status === "advancing") {
+    await ensureRival(gameId, "jas", "JAS CORP");
+    const sessionNow = await currentSession(gameId);
+    await runRivalTurn(gameId, sessionNow.id, "jas");
+  }
   const player = await portfolioByParticipant(gameId, "player");
   const sam = await portfolioByParticipant(gameId, "sam");
+  const jas = await portfolioByParticipantOptional(gameId, "jas");
   const playerBook = await loadBook(player.id, priceMap, n(game.starting_capital));
   const samBook = await loadBook(sam.id, priceMap, n(game.starting_capital));
+  const jasBook = jas ? await loadBook(jas.id, priceMap, n(game.starting_capital)) : null;
 
   const events = await sql<{ id: string; scope: string; headline: string; summary: string; source: string }>(
     `select id, scope, headline, summary, source from market_events where session_id = $1`,
@@ -590,17 +600,18 @@ export async function getGameView(viewer: Viewer, gameId: string): Promise<GameV
     status: string;
     submitted_at: string;
     participant: string;
+    session_id: string;
     price: string | null;
     cash_delta: string | null;
     realized_pnl: string | null;
   }>(
-    `select o.id, o.ticker, o.side, o.quantity, o.status, o.submitted_at, p.participant, e.price, e.cash_delta, e.realized_pnl
+    `select o.id, o.ticker, o.side, o.quantity, o.status, o.submitted_at, o.session_id, p.participant, e.price, e.cash_delta, e.realized_pnl
      from orders o
      join portfolios p on p.id = o.portfolio_id
      left join executions e on e.order_id = o.id
      where o.game_id = $1
      order by o.submitted_at desc
-     limit 80`,
+     limit 120`,
     [gameId],
   );
 
@@ -620,16 +631,18 @@ export async function getGameView(viewer: Viewer, gameId: string): Promise<GameV
   );
   const benchHistory = historyRows.filter((row) => row.ticker === game.benchmark_ticker);
   const benchStart = benchHistory[0] ? n(benchHistory[0].close) : 1;
-  const curveMap = new Map<number, { date: string; player: number; sam: number; benchmark: number }>();
+  const curveMap = new Map<number, { date: string; player: number; sam: number; jas: number; benchmark: number }>();
   for (const row of equityRows) {
     const point = curveMap.get(row.session_index) ?? {
       date: isoDate(row.session_date),
       player: n(game.starting_capital),
       sam: n(game.starting_capital),
+      jas: n(game.starting_capital),
       benchmark: n(game.starting_capital),
     };
     if (row.participant === "player") point.player = n(row.equity);
     if (row.participant === "sam") point.sam = n(row.equity);
+    if (row.participant === "jas") point.jas = n(row.equity);
     curveMap.set(row.session_index, point);
   }
   for (const bar of benchHistory) {
@@ -639,45 +652,8 @@ export async function getGameView(viewer: Viewer, gameId: string): Promise<GameV
     }
   }
 
-  const decisions = await sql<{
-    id: string;
-    decision: SamDecision | string;
-    session_id: string;
-  }>(
-    `select id, decision, session_id from ai_decisions where game_id = $1 and session_id = $2 order by created_at`,
-    [gameId, session.id],
-  );
-  const samOrders = orders.filter((order) => order.participant === "sam" && order.status === "filled");
-  const actions: SamAction[] = [];
-  for (const decisionRow of decisions) {
-    const decision = typeof decisionRow.decision === "string" ? JSON.parse(decisionRow.decision) : decisionRow.decision;
-    for (const order of decision.orders ?? []) {
-      if (order.side === "hold") continue;
-      const fill = samOrders.find((row) => row.ticker === order.ticker && row.side === order.side);
-      if (!fill) continue;
-      const position = samBook.positions.find((row) => row.ticker === order.ticker);
-      actions.push({
-        decisionId: decisionRow.id,
-        ticker: order.ticker,
-        side: order.side,
-        quantity: n(fill.quantity),
-        allocationPct: order.allocationPct,
-        positionAfterPct: position ? position.weight * 100 : 0,
-        summary: decision.summary,
-      });
-    }
-    if ((decision.orders ?? []).every((order: { side: string }) => order.side === "hold") || (decision.orders ?? []).length === 0) {
-      actions.push({
-        decisionId: decisionRow.id,
-        ticker: "CASH",
-        side: "hold",
-        quantity: 0,
-        allocationPct: 0,
-        positionAfterPct: 0,
-        summary: decision.summary,
-      });
-    }
-  }
+  const samActions = await rivalActions(gameId, session.id, sam.id, "sam", samBook.positions, orders);
+  const jasActions = jas && jasBook ? await rivalActions(gameId, session.id, jas.id, "jas", jasBook.positions, orders) : [];
 
   const previousEquity = [...curveMap.values()].at(-2)?.player ?? n(game.starting_capital);
   const resultsRow = await sql<{ payload: GameView["results"] | string }>(`select payload from game_results where game_id = $1`, [
@@ -768,11 +744,20 @@ export async function getGameView(viewer: Viewer, gameId: string): Promise<GameV
     })),
     equityCurve: [...curveMap.values()],
     sam: {
+      name: "SAM Ltd.",
       cash: samBook.cash,
       equity: samBook.equity,
       totalReturnPct: ((samBook.equity - n(game.starting_capital)) / n(game.starting_capital)) * 100,
       positions: samBook.positions,
-      actions,
+      actions: samActions,
+    },
+    jas: {
+      name: "JAS CORP",
+      cash: jasBook?.cash ?? n(game.starting_capital),
+      equity: jasBook?.equity ?? n(game.starting_capital),
+      totalReturnPct: jasBook ? ((jasBook.equity - n(game.starting_capital)) / n(game.starting_capital)) * 100 : 0,
+      positions: jasBook?.positions ?? [],
+      actions: jasActions,
     },
     results,
   };
@@ -822,9 +807,51 @@ async function generateAiBrief(input: {
   }
 }
 
-async function runSamTurn(gameId: string, sessionId: string): Promise<void> {
+async function runCompetitorTurns(gameId: string, sessionId: string): Promise<void> {
+  await ensureRival(gameId, "jas", "JAS CORP");
+  await runRivalTurn(gameId, sessionId, "sam");
+  await runRivalTurn(gameId, sessionId, "jas");
+}
+
+async function ensureRival(gameId: string, participant: "jas", displayName: string): Promise<void> {
+  const existing = await sql<{ id: string }>(`select id from portfolios where game_id = $1 and participant = $2`, [
+    gameId,
+    participant,
+  ]);
+  if (existing[0]) return;
   const game = (await sql<GameRow>(`select * from games where id = $1`, [gameId]))[0];
-  const portfolio = await portfolioByParticipant(gameId, "sam");
+  const session = await currentSession(gameId);
+  const portfolioId = id();
+  await sql(`insert into portfolios (id, game_id, participant, display_name) values ($1,$2,$3,$4)`, [
+    portfolioId,
+    gameId,
+    participant,
+    displayName,
+  ]);
+  await sql(`insert into cash_balances (portfolio_id, currency, amount) values ($1,$2,$3)`, [
+    portfolioId,
+    game.base_currency,
+    game.starting_capital,
+  ]);
+  await sql(
+    `insert into transactions (id, game_id, portfolio_id, session_id, entry_type, cash_delta, memo)
+     values ($1,$2,$3,$4,'OPENING_CASH',$5,'Starting capital')`,
+    [id(), gameId, portfolioId, session.id, game.starting_capital],
+  );
+  await sql(
+    `insert into equity_points (game_id, portfolio_id, session_id, session_index, equity) values ($1,$2,$3,$4,$5)`,
+    [gameId, portfolioId, session.id, game.current_session_index, game.starting_capital],
+  );
+}
+
+async function runRivalTurn(gameId: string, sessionId: string, participant: "sam" | "jas"): Promise<void> {
+  const game = (await sql<GameRow>(`select * from games where id = $1`, [gameId]))[0];
+  const portfolio = await portfolioByParticipant(gameId, participant);
+  const already = await sql<{ id: string }>(
+    `select id from ai_decisions where portfolio_id = $1 and session_id = $2 limit 1`,
+    [portfolio.id, sessionId],
+  );
+  if (already[0]) return;
   const prices = await sql<{ ticker: string; close: string; previous_close: string }>(
     `select ticker, close, previous_close from market_prices where session_id = $1`,
     [sessionId],
@@ -841,10 +868,12 @@ async function runSamTurn(gameId: string, sessionId: string): Promise<void> {
     pe_ratio: string;
     analyst_revision: string;
   }>(`select * from company_fundamentals where session_id = $1`, [sessionId]);
-  const events = await sql<{ headline: string; summary: string; exposures: { ticker: string; exposure: number }[] | string }>(
-    `select headline, summary, exposures from market_events where session_id = $1`,
-    [sessionId],
-  );
+  const events = await sql<{
+    headline: string;
+    summary: string;
+    magnitude: string;
+    exposures: { ticker: string; exposure: number }[] | string;
+  }>(`select headline, summary, magnitude, exposures from market_events where session_id = $1`, [sessionId]);
   const assets = await sql<{ ticker: string; sector: string }>(`select ticker, sector from game_assets where game_id = $1`, [
     gameId,
   ]);
@@ -876,16 +905,21 @@ async function runSamTurn(gameId: string, sessionId: string): Promise<void> {
     events: events.map((event) => ({
       headline: event.headline,
       summary: event.summary,
+      magnitude: n((event as { magnitude?: string | number }).magnitude ?? 0),
       exposures: typeof event.exposures === "string" ? JSON.parse(event.exposures) : event.exposures,
     })),
     sectors: Object.fromEntries(assets.map((asset) => [asset.ticker, asset.sector])),
     maxPositionPct: n(game.max_position_pct),
+    scenario: game.scenario,
+    volatility: game.volatility,
   };
 
-  let decision = decideSamDeterministic(context);
-  let model = "deterministic-sam";
+  let decision = participant === "jas" ? decideJas(context) : decideSamDeterministic(context);
+  let model = participant === "jas" ? "deterministic-jas" : "deterministic-sam";
   const ai = await completeJson(
-    "You are SAM Ltd., a disciplined institutional investor. You see only public session information. Do not invent prices. Return JSON only.",
+    participant === "jas"
+      ? "You are JAS CORP, a stricter investment firm than a typical momentum desk. Use only public session information. Weigh signed event impact, sector-relative valuation, cash generation, leverage, concentration, and cash. Do not invent prices. Do not copy another portfolio. Return JSON only."
+      : "You are SAM Ltd., a disciplined institutional investor. You see only public session information. Do not invent prices. Return JSON only.",
     JSON.stringify({
       cash: context.cash,
       equity: context.equity,
@@ -894,9 +928,13 @@ async function runSamTurn(gameId: string, sessionId: string): Promise<void> {
       events: context.events,
       prices: context.prices,
       rules: {
-        maxPositionPct: context.maxPositionPct,
+        maxPositionPct: participant === "jas" ? Math.min(context.maxPositionPct, 16) : context.maxPositionPct,
+        maxSectorPct: participant === "jas" ? 38 : 60,
+        cashFloorPct: participant === "jas" ? 15 : 8,
         longOnly: true,
         orderType: "market",
+        sellAllocationMeansPercentOfPosition: true,
+        buyAllocationMeansPercentOfEquity: true,
       },
     }),
   );
@@ -905,7 +943,7 @@ async function runSamTurn(gameId: string, sessionId: string): Promise<void> {
       decision = samDecisionSchema.parse(extractJson(ai.content));
       model = ai.model;
     } catch {
-      model = "deterministic-sam";
+      model = participant === "jas" ? "deterministic-jas" : "deterministic-sam";
     }
   }
 
@@ -921,7 +959,12 @@ async function runSamTurn(gameId: string, sessionId: string): Promise<void> {
       const latest = await loadBook(portfolio.id, priceMap, n(game.starting_capital));
       let quantity = 0;
       if (order.side === "buy") {
-        const budget = latest.equity * (order.allocationPct / 100);
+        const cap = participant === "jas" ? Math.min(n(game.max_position_pct), 16) : n(game.max_position_pct);
+        const currentWeight = (latest.positions.find((position) => position.ticker === ticker)?.weight ?? 0) * 100;
+        const allowed = Math.max(0, cap - currentWeight);
+        const allocation = Math.min(order.allocationPct, allowed);
+        if (participant === "jas" && latest.equity > 0 && latest.cash / latest.equity < 0.12 && allocation < 3) continue;
+        const budget = latest.equity * (allocation / 100);
         quantity = budget / priceMap[ticker];
       } else {
         const held = latest.positions.find((position) => position.ticker === ticker)?.quantity ?? 0;
@@ -1210,8 +1253,10 @@ async function finishGame(gameId: string): Promise<void> {
   const game = (await sql<GameRow>(`select * from games where id = $1`, [gameId]))[0];
   const session = await currentSession(gameId);
   await refreshEquity(gameId, session.id);
+  await ensureRival(gameId, "jas", "JAS CORP");
   const player = await portfolioByParticipant(gameId, "player");
   const sam = await portfolioByParticipant(gameId, "sam");
+  const jas = await portfolioByParticipant(gameId, "jas");
   const playerCurve = await sql<{ equity: string }>(
     `select equity from equity_points where portfolio_id = $1 order by session_index`,
     [player.id],
@@ -1219,6 +1264,10 @@ async function finishGame(gameId: string): Promise<void> {
   const samCurve = await sql<{ equity: string }>(
     `select equity from equity_points where portfolio_id = $1 order by session_index`,
     [sam.id],
+  );
+  const jasCurve = await sql<{ equity: string }>(
+    `select equity from equity_points where portfolio_id = $1 order by session_index`,
+    [jas.id],
   );
   const bench = await sql<{ close: string }>(
     `select p.close from market_prices p join market_sessions s on s.id = p.session_id
@@ -1236,27 +1285,21 @@ async function finishGame(gameId: string): Promise<void> {
     equityCurve: samCurve.map((row) => ({ equity: n(row.equity) })),
     benchmarkCurve: benchCurve,
   });
+  const jasScore = scorePortfolio({
+    startingCapital: n(game.starting_capital),
+    equityCurve: jasCurve.map((row) => ({ equity: n(row.equity) })),
+    benchmarkCurve: benchCurve,
+  });
+  const ranked = [
+    { name: "You", score: playerScore.combined },
+    { name: "SAM Ltd.", score: samScore.combined },
+    { name: "JAS CORP", score: jasScore.combined },
+  ].sort((a, b) => b.score - a.score);
   const payload = {
-    player: {
-      finalEquity: playerCurve.at(-1) ? n(playerCurve.at(-1)!.equity) : n(game.starting_capital),
-      totalReturnPct: playerScore.totalReturnPct,
-      maxDrawdownPct: playerScore.maxDrawdownPct,
-      riskAdjusted: playerScore.riskAdjusted,
-      combined: playerScore.combined,
-    },
-    sam: {
-      finalEquity: samCurve.at(-1) ? n(samCurve.at(-1)!.equity) : n(game.starting_capital),
-      totalReturnPct: samScore.totalReturnPct,
-      maxDrawdownPct: samScore.maxDrawdownPct,
-      riskAdjusted: samScore.riskAdjusted,
-      combined: samScore.combined,
-    },
-    winner:
-      playerScore.combined === samScore.combined
-        ? "Tie"
-        : playerScore.combined > samScore.combined
-          ? "You"
-          : "SAM Ltd.",
+    player: scoreView(playerCurve, playerScore, n(game.starting_capital)),
+    sam: scoreView(samCurve, samScore, n(game.starting_capital)),
+    jas: scoreView(jasCurve, jasScore, n(game.starting_capital)),
+    winner: ranked[0].score === ranked[1].score ? "Tie" : ranked[0].name,
   };
   await sql(
     `insert into game_results (game_id, payload) values ($1,$2)
@@ -1265,6 +1308,20 @@ async function finishGame(gameId: string): Promise<void> {
   );
   await sql(`update market_sessions set status = 'closed' where id = $1`, [session.id]);
   await sql(`update games set status = 'completed', updated_at = now() where id = $1`, [gameId]);
+}
+
+function scoreView(
+  curve: { equity: string }[],
+  score: { totalReturnPct: number; maxDrawdownPct: number; riskAdjusted: number; combined: number },
+  startingCapital: number,
+) {
+  return {
+    finalEquity: curve.at(-1) ? n(curve.at(-1)!.equity) : startingCapital,
+    totalReturnPct: score.totalReturnPct,
+    maxDrawdownPct: score.maxDrawdownPct,
+    riskAdjusted: score.riskAdjusted,
+    combined: score.combined,
+  };
 }
 
 async function insertFundamentals(
@@ -1338,12 +1395,65 @@ async function currentSession(gameId: string) {
 }
 
 async function portfolioByParticipant(gameId: string, participant: string) {
+  const row = await portfolioByParticipantOptional(gameId, participant);
+  if (!row) throw new Error("Portfolio not found.");
+  return row;
+}
+
+async function portfolioByParticipantOptional(gameId: string, participant: string) {
   const rows = await sql<{ id: string }>(`select id from portfolios where game_id = $1 and participant = $2`, [
     gameId,
     participant,
   ]);
-  if (!rows[0]) throw new Error("Portfolio not found.");
-  return rows[0];
+  return rows[0] ?? null;
+}
+
+async function rivalActions(
+  gameId: string,
+  sessionId: string,
+  portfolioId: string,
+  participant: string,
+  positions: PublicPosition[],
+  orders: { ticker: string; side: string; quantity: string; status: string; participant: string; session_id: string }[],
+): Promise<SamAction[]> {
+  const decisions = await sql<{ id: string; decision: SamDecision | string }>(
+    `select id, decision from ai_decisions where game_id = $1 and session_id = $2 and portfolio_id = $3 order by created_at`,
+    [gameId, sessionId, portfolioId],
+  );
+  const fills = orders.filter((order) => order.participant === participant && order.status === "filled" && order.session_id === sessionId);
+  const actions: SamAction[] = [];
+  for (const decisionRow of decisions) {
+    const decision = typeof decisionRow.decision === "string" ? JSON.parse(decisionRow.decision) : decisionRow.decision;
+    let filled = 0;
+    for (const order of decision.orders ?? []) {
+      if (order.side === "hold") continue;
+      const fill = fills.find((row) => row.ticker === order.ticker && row.side === order.side);
+      if (!fill) continue;
+      filled += 1;
+      const position = positions.find((row) => row.ticker === order.ticker);
+      actions.push({
+        decisionId: decisionRow.id,
+        ticker: order.ticker,
+        side: order.side,
+        quantity: n(fill.quantity),
+        allocationPct: order.allocationPct,
+        positionAfterPct: position ? position.weight * 100 : 0,
+        summary: decision.summary,
+      });
+    }
+    if (filled === 0) {
+      actions.push({
+        decisionId: decisionRow.id,
+        ticker: "CASH",
+        side: "hold",
+        quantity: 0,
+        allocationPct: 0,
+        positionAfterPct: 0,
+        summary: decision.summary,
+      });
+    }
+  }
+  return actions;
 }
 
 async function isUniverseTicker(gameId: string, ticker: string): Promise<boolean> {

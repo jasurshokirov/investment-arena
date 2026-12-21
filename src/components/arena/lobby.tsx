@@ -1,14 +1,24 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { SCENARIOS } from "@/lib/scenarios";
 
 type GameRow = { id: string; name: string; status: string; scenario: string; session_index: number };
 
 export function Lobby() {
+  const router = useRouter();
   const [games, setGames] = useState<GameRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -25,6 +35,23 @@ export function Lobby() {
   }, []);
 
   const active = games.find((game) => game.status === "active" || game.status === "advancing");
+  const [ending, setEnding] = useState(false);
+  const [confirmEnd, setConfirmEnd] = useState(false);
+
+  async function endAndStartNew() {
+    if (!active) return;
+    setEnding(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/games/${active.id}/close`, { method: "POST" });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "Could not end the competition.");
+      router.push("/new");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not end the competition.");
+      setEnding(false);
+    }
+  }
 
   return (
     <main className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-4 py-8 md:px-8">
@@ -32,10 +59,10 @@ export function Lobby() {
         <div className="space-y-2">
           <p className="text-xs tracking-[0.24em] text-primary uppercase">AI Investment Arena</p>
           <h1 className="max-w-2xl text-3xl font-semibold tracking-tight md:text-5xl">
-            Compete against SAM Ltd. in a market you can actually audit.
+            Compete against SAM Ltd. and JAS CORP in a market you can actually audit.
           </h1>
           <p className="max-w-2xl text-sm leading-6 text-muted-foreground md:text-base">
-            Start from the latest available quotes, then trade a fictional future. You and SAM see the same
+            Start from the latest available quotes, then trade a fictional future. You, SAM Ltd., and JAS CORP see the same
             public information. Prices move through a recorded return model, and every fill is written to the ledger.
           </p>
         </div>
@@ -55,9 +82,12 @@ export function Lobby() {
               {active.name} · session {active.session_index + 1}
             </CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="flex flex-wrap gap-2">
             <Button nativeButton={false} render={<Link href={`/games/${active.id}`} />}>
               Return to the desk
+            </Button>
+            <Button variant="outline" disabled={ending} onClick={() => setConfirmEnd(true)}>
+              End and start new
             </Button>
           </CardContent>
         </Card>
@@ -80,6 +110,25 @@ export function Lobby() {
         This is a personal simulator. It does not place real orders, connect to a broker, or predict actual future prices.
         Simulated decisions are not investment advice.
       </p>
+
+      <Dialog open={confirmEnd} onOpenChange={setConfirmEnd}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>End this competition?</DialogTitle>
+            <DialogDescription>
+              The current book will be scored against SAM Ltd. and JAS CORP, then you can set up a new competition.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirmEnd(false)}>
+              Keep playing
+            </Button>
+            <Button disabled={ending} onClick={endAndStartNew}>
+              {ending ? "Ending…" : "End and start new"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </main>
   );
 }

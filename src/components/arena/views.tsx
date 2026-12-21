@@ -14,16 +14,17 @@ export function DashboardView() {
   if (!game) return null;
   return (
     <div className="grid gap-4">
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         <Stat label="Portfolio value" value={formatMoney(game.equity, game.baseCurrency)} />
         <Stat label="Cash" value={formatMoney(game.cash, game.baseCurrency)} />
         <Stat label="Day P&L" value={formatMoney(game.dailyPnl, game.baseCurrency)} tone={game.dailyPnl} />
-        <Stat label="SAM Ltd." value={formatMoney(game.sam.equity, game.baseCurrency)} hint={formatPct(game.sam.totalReturnPct)} />
+        <Stat label="SAM Ltd." value={formatMoney(game.sam.equity, game.baseCurrency)} hint={formatPct(game.sam.totalReturnPct)} tone={game.sam.totalReturnPct} />
+        <Stat label="JAS CORP" value={formatMoney(game.jas.equity, game.baseCurrency)} hint={formatPct(game.jas.totalReturnPct)} tone={game.jas.totalReturnPct} />
       </div>
       <Card>
         <CardHeader>
           <CardTitle>Performance</CardTitle>
-          <CardDescription>You, SAM Ltd., and the benchmark, marked at each session.</CardDescription>
+          <CardDescription>Gold is you, blue is SAM Ltd., violet is JAS CORP, and gray is the benchmark.</CardDescription>
         </CardHeader>
         <CardContent>
           <EquityChart points={game.equityCurve} />
@@ -165,7 +166,9 @@ export function TradingView() {
       <Card>
         <CardHeader>
           <CardTitle>Market order</CardTitle>
-          <CardDescription>Fills use the session price plus a small slippage charge. Shorts and options are not in this release.</CardDescription>
+          <CardDescription>
+            Cash available: {formatMoney(game.cash, game.baseCurrency)}. Fills use the session price plus a small slippage charge.
+          </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
           <select className="h-8 w-full rounded-lg border border-input bg-transparent px-2" value={current} onChange={(event) => setTicker(event.target.value)}>
@@ -186,15 +189,25 @@ export function TradingView() {
           <Input value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="Quantity, including fractions" />
           <Input value={notional} onChange={(event) => setNotional(event.target.value)} placeholder={`Or cash amount in ${game.baseCurrency}`} />
           <Button
-            disabled={busy || game.status !== "active"}
-            onClick={() =>
-              trade({
+            disabled={busy || game.status !== "active" || !current}
+            onClick={() => {
+              const parsedQty = quantity ? Number(quantity) : undefined;
+              const parsedNotional = !quantity && notional ? Number(notional) : undefined;
+              if ((parsedQty != null && (!Number.isFinite(parsedQty) || parsedQty <= 0)) || (parsedNotional != null && (!Number.isFinite(parsedNotional) || parsedNotional <= 0))) {
+                return;
+              }
+              void trade({
                 ticker: current,
                 side,
-                quantity: quantity ? Number(quantity) : undefined,
-                notional: !quantity && notional ? Number(notional) : undefined,
+                quantity: parsedQty,
+                notional: parsedNotional,
               })
-            }
+                .then(() => {
+                  setQuantity("");
+                  setNotional("");
+                })
+                .catch(() => undefined);
+            }}
           >
             Submit order
           </Button>
@@ -237,13 +250,41 @@ export function TradingView() {
 
 export function SamView() {
   const { game } = useGame();
-  const [openId, setOpenId] = useState<string | null>(null);
-  const [detail, setDetail] = useState<Record<string, string> | null>(null);
   if (!game) return null;
+  return (
+    <div className="grid gap-6 xl:grid-cols-2">
+      <RivalBook gameId={game.id} currency={game.baseCurrency} rival={game.jas} note="JAS CORP sizes positions against sector valuation, signed event impact, leverage, and cash. It does not see your orders or SAM's orders." />
+      <RivalBook gameId={game.id} currency={game.baseCurrency} rival={game.sam} note="SAM Ltd. is the original institutional rival. Its reasoning stays closed until you ask." />
+    </div>
+  );
+}
+
+function RivalBook({
+  gameId,
+  currency,
+  rival,
+  note,
+}: {
+  gameId: string;
+  currency: string;
+  rival: { name: string; cash: number; equity: number; totalReturnPct: number; positions: { ticker: string; quantity: number; marketValue: number; unrealizedPnl: number; weight: number }[]; actions: { decisionId: string; ticker: string; side: string; allocationPct: number; positionAfterPct: number }[] };
+  note: string;
+}) {
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<{
+    summary: string;
+    thesis: string;
+    evidence: string[];
+    expectedCatalyst: string;
+    risks: string[];
+    invalidation: string;
+    confidence: number;
+    model: string;
+  } | null>(null);
 
   async function explain(decisionId: string) {
     setOpenId(decisionId);
-    const response = await fetch(`/api/games/${game!.id}/decisions/${decisionId}`);
+    const response = await fetch(`/api/games/${gameId}/decisions/${decisionId}`);
     const payload = await response.json();
     setDetail(payload.decision ?? null);
   }
@@ -251,36 +292,37 @@ export function SamView() {
   return (
     <div className="grid gap-4">
       <div className="grid gap-3 sm:grid-cols-3">
-        <Stat label="SAM equity" value={formatMoney(game.sam.equity, game.baseCurrency)} />
-        <Stat label="SAM return" value={formatPct(game.sam.totalReturnPct)} tone={game.sam.totalReturnPct} />
-        <Stat label="SAM cash" value={formatMoney(game.sam.cash, game.baseCurrency)} />
+        <Stat label={`${rival.name} equity`} value={formatMoney(rival.equity, currency)} />
+        <Stat label={`${rival.name} return`} value={formatPct(rival.totalReturnPct)} tone={rival.totalReturnPct} />
+        <Stat label={`${rival.name} cash`} value={formatMoney(rival.cash, currency)} />
       </div>
       <Card>
         <CardHeader>
-          <CardTitle>SAM holdings</CardTitle>
-          <CardDescription>You can see the book. The reasoning stays closed until you ask.</CardDescription>
+          <CardTitle>{rival.name} holdings</CardTitle>
+          <CardDescription>{note}</CardDescription>
         </CardHeader>
         <CardContent>
-          <PositionList currency={game.baseCurrency} positions={game.sam.positions} empty="SAM is holding cash." />
+          <PositionList currency={currency} positions={rival.positions} empty={`${rival.name} is holding cash.`} />
         </CardContent>
       </Card>
       <Card>
         <CardHeader>
-          <CardTitle>This session</CardTitle>
+          <CardTitle>{rival.name} this session</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
-          {game.sam.actions.length === 0 ? <p className="text-sm text-muted-foreground">SAM has not acted yet.</p> : null}
-          {game.sam.actions.map((action, index) => (
+          {rival.actions.length === 0 ? <p className="text-sm text-muted-foreground">{rival.name} has not acted yet.</p> : null}
+          {rival.actions.map((action, index) => (
             <div key={`${action.decisionId}-${index}`} className="rounded-lg border border-border p-3">
               <div className="text-xs tracking-[0.16em] text-primary uppercase">
-                SAM Ltd. · {action.side === "hold" ? "No order" : "Order executed"}
+                {rival.name} · {action.side === "hold" ? "No order" : "Order executed"}
               </div>
               <div className="mt-1 text-lg font-semibold">
                 {action.side === "hold" ? "Held cash and existing positions" : `${action.side.toUpperCase()} ${action.ticker}`}
               </div>
               {action.side === "hold" ? null : (
                 <div className="text-sm text-muted-foreground">
-                  Allocation {action.allocationPct.toFixed(1)}% · Market {action.side} · Position after trade {action.positionAfterPct.toFixed(1)}%
+                  {action.side === "sell" ? "Sold" : "Allocated"} {action.allocationPct.toFixed(1)}%
+                  {action.side === "sell" ? " of the position" : " of equity"} · Position after trade {action.positionAfterPct.toFixed(1)}%
                 </div>
               )}
               <Button className="mt-2" variant="outline" onClick={() => explain(action.decisionId)}>
@@ -292,6 +334,9 @@ export function SamView() {
                   <p className="text-muted-foreground">{detail.thesis}</p>
                   <p>Catalyst: {detail.expectedCatalyst}</p>
                   <p>Invalidation: {detail.invalidation}</p>
+                  <p>Confidence: {(detail.confidence * 100).toFixed(0)}%</p>
+                  {detail.evidence?.length ? <p>Evidence: {detail.evidence.join("; ")}</p> : null}
+                  {detail.risks?.length ? <p>Risks: {detail.risks.join("; ")}</p> : null}
                 </div>
               ) : null}
             </div>
@@ -320,12 +365,13 @@ export function ResultsView() {
       </Card>
     );
   }
+  const jas = game.results.jas;
   const rows = [
-    ["Final portfolio value", formatMoney(game.results.player.finalEquity, game.baseCurrency), formatMoney(game.results.sam.finalEquity, game.baseCurrency)],
-    ["Total return", formatPct(game.results.player.totalReturnPct), formatPct(game.results.sam.totalReturnPct)],
-    ["Maximum drawdown", formatPct(-game.results.player.maxDrawdownPct), formatPct(-game.results.sam.maxDrawdownPct)],
-    ["Risk-adjusted score", game.results.player.riskAdjusted.toFixed(2), game.results.sam.riskAdjusted.toFixed(2)],
-    ["Combined score", game.results.player.combined.toFixed(1), game.results.sam.combined.toFixed(1)],
+    ["Final portfolio value", formatMoney(game.results.player.finalEquity, game.baseCurrency), formatMoney(game.results.sam.finalEquity, game.baseCurrency), jas ? formatMoney(jas.finalEquity, game.baseCurrency) : "—"],
+    ["Total return", formatPct(game.results.player.totalReturnPct), formatPct(game.results.sam.totalReturnPct), jas ? formatPct(jas.totalReturnPct) : "—"],
+    ["Maximum drawdown", formatPct(-game.results.player.maxDrawdownPct), formatPct(-game.results.sam.maxDrawdownPct), jas ? formatPct(-jas.maxDrawdownPct) : "—"],
+    ["Risk-adjusted score", game.results.player.riskAdjusted.toFixed(2), game.results.sam.riskAdjusted.toFixed(2), jas ? jas.riskAdjusted.toFixed(2) : "—"],
+    ["Combined score", game.results.player.combined.toFixed(1), game.results.sam.combined.toFixed(1), jas ? jas.combined.toFixed(1) : "—"],
   ];
   return (
     <Card>
@@ -333,17 +379,15 @@ export function ResultsView() {
         <CardTitle>{game.results.winner === "Tie" ? "The book ends in a tie" : `${game.results.winner} wins`}</CardTitle>
         <CardDescription>Combined score weights return, risk-adjusted performance, drawdown control, and benchmark-relative results.</CardDescription>
       </CardHeader>
-      <CardContent className="space-y-2">
-        <div className="grid grid-cols-3 text-xs text-muted-foreground">
-          <span>Metric</span>
-          <span>You</span>
-          <span>SAM Ltd.</span>
-        </div>
+        <CardContent className="space-y-3">
         {rows.map((row) => (
-          <div key={row[0]} className="grid grid-cols-3 text-sm">
-            <span>{row[0]}</span>
-            <span>{row[1]}</span>
-            <span>{row[2]}</span>
+          <div key={row[0]} className="rounded-lg bg-muted/40 px-3 py-2">
+            <div className="text-xs text-muted-foreground">{row[0]}</div>
+            <div className="mt-1 grid gap-1 text-sm sm:grid-cols-3">
+              <span>You · {row[1]}</span>
+              <span>SAM Ltd. · {row[2]}</span>
+              <span>JAS CORP · {row[3]}</span>
+            </div>
           </div>
         ))}
       </CardContent>

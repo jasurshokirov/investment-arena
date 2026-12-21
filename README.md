@@ -1,6 +1,6 @@
 # AI Investment Arena
 
-A personal stock-market competition simulator. You and SAM Ltd. start from the latest available reference quotes, then trade a fictional future. The player and SAM see the same public session information. Prices are produced by a recorded return model. Orders are written to an immutable ledger.
+A personal stock-market competition simulator. You, SAM Ltd., and JAS CORP start from the latest available reference quotes, then trade a fictional future. All three see the same public session information. JAS CORP uses a stricter valuation, event, and concentration screen than SAM Ltd. Prices are produced by a recorded return model. Orders are written to an immutable ledger.
 
 This is not a broker, and it does not predict real future prices.
 
@@ -9,7 +9,8 @@ This is not a broker, and it does not predict real future prices.
 - Start a competition from a scenario template or advanced settings
 - Trade stocks and ETFs, including fractional shares
 - Advance sessions yourself; there is no one-hour wait
-- Compare your book with SAM Ltd. and open an explanation for a SAM action
+- Compare your book with SAM Ltd. and JAS CORP, and open an explanation for a rival action
+- Exit the desk without ending the competition, or end it and start a new one
 - Finish on a combined score that still shows the actual portfolio results
 
 ## Run locally

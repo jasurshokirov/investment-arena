@@ -97,19 +97,24 @@ export type GameView = {
     analystRevision: number;
   }[];
   orders: PublicOrder[];
-  equityCurve: { date: string; player: number; sam: number; benchmark: number }[];
-  sam: {
-    cash: number;
-    equity: number;
-    totalReturnPct: number;
-    positions: PublicPosition[];
-    actions: SamAction[];
-  };
+  equityCurve: { date: string; player: number; sam: number; jas: number; benchmark: number }[];
+  sam: RivalView;
+  jas: RivalView;
   results: null | {
     player: ScoreView;
     sam: ScoreView;
+    jas?: ScoreView;
     winner: string;
   };
+};
+
+export type RivalView = {
+  name: string;
+  cash: number;
+  equity: number;
+  totalReturnPct: number;
+  positions: PublicPosition[];
+  actions: SamAction[];
 };
 
 export type ScoreView = {
