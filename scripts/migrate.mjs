@@ -1,19 +1,26 @@
 import { readdir, readFile } from "node:fs/promises";
 import pg from "pg";
 
-const url = process.env.DATABASE_URL_UNPOOLED?.trim() || process.env.DATABASE_URL?.trim() || "";
-if ((process.env.VERCEL?.trim() ?? "") !== "" && url === "") {
-  console.error("migrate: DATABASE_URL is required on Vercel");
-  process.exit(1);
+const runtimeUrl = process.env.DATABASE_URL_POOLED?.trim() || process.env.DATABASE_URL?.trim();
+const url = process.env.DATABASE_URL_UNPOOLED?.trim() || process.env.DATABASE_URL?.trim() || runtimeUrl;
+if (process.env.VERCEL && !process.env.CURSOR_APP_ID) {
+  if (!runtimeUrl || !url) {
+    console.error("migrate: connect a PostgreSQL database before deploying to Vercel");
+    process.exit(1);
+  }
+  if (!/^[0-9a-f]{64}$/.test(process.env.ARENA_INVITE_TOKEN?.trim() ?? "")) {
+    console.error("migrate: set ARENA_INVITE_TOKEN to a 64-digit lowercase hexadecimal value");
+    process.exit(1);
+  }
 }
 const files = (await readdir("migrations").catch(() => []))
   .filter((f) => f.endsWith(".sql"))
   .sort();
-if (url === "" || files.length === 0) {
+if (!url || files.length === 0) {
   console.log("migrate: nothing to do");
   process.exit(0);
 }
-const client = new pg.Client({ connectionString: process.env.DATABASE_URL_UNPOOLED?.trim() || url });
+const client = new pg.Client({ connectionString: url });
 await client.connect();
 try {
   await client.query("set lock_timeout = '60s'");

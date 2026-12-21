@@ -1,41 +1,17 @@
-import { requireIdentity, type PersonIdentity, type VerifiedIdentity } from "../../cursor/identity";
-import {
-  accessCookieName,
-  accessPassword,
-  cookieMatches,
-  hostedOnVercel,
-  passwordGateEnabled,
-  readCookie,
-} from "./access";
+import { requireIdentity } from "../../cursor/identity";
+import { guestMode } from "./access";
+import { getGuestViewer } from "./guest";
 
-export async function requireViewer(request: Request): Promise<VerifiedIdentity | Response> {
-  if (passwordGateEnabled()) {
-    const cookie = readCookie(request.headers.get("cookie"), accessCookieName());
-    if (await cookieMatches(cookie, accessPassword())) return passwordViewer();
-    return Response.json({ error: "Sign in to open this competition desk." }, { status: 401 });
+export async function requireViewer(request: Request) {
+  if (guestMode()) {
+    return (await getGuestViewer(request)) ?? json({ error: "Open your Arena invite link to play." }, 401);
   }
-  if (hostedOnVercel()) {
-    return Response.json({ error: "Set ARENA_ACCESS_PASSWORD before opening this app." }, { status: 503 });
-  }
-  return requireIdentity(request);
-}
-
-function passwordViewer(): PersonIdentity {
+  const identity = await requireIdentity(request);
+  if (identity instanceof Response) return identity;
   return {
-    verified: true,
-    simulated: false,
-    token: "",
-    sub: "user:arena-owner",
-    email: "",
-    emailVerified: false,
-    name: "Player",
-    idp: { provider: "cursor", sub: "user:arena-owner" },
-    stage: "production",
-    expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
-    claims: {},
-    kind: "person",
-    userId: 0,
-    appVisibility: "private",
+    sub: identity.sub,
+    stage: identity.stage,
+    name: identity.name || "Player",
   };
 }
 
@@ -52,12 +28,4 @@ export function json(data: unknown, status = 200): Response {
     status,
     headers: { "cache-control": "private, no-store" },
   });
-}
-
-export function viewerKey(identity: VerifiedIdentity): { sub: string; stage: string; name: string } {
-  return {
-    sub: identity.sub,
-    stage: identity.stage,
-    name: identity.kind === "person" ? identity.name || "Player" : identity.name || "Player",
-  };
 }

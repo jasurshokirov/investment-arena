@@ -1,21 +1,17 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { accessCookieName, accessPassword, cookieMatches, passwordGateEnabled } from "@/lib/access";
+import { GUEST_COOKIE, guestMode, isAccessToken } from "@/lib/access";
 
-export async function proxy(request: NextRequest) {
-  if (!passwordGateEnabled()) return NextResponse.next();
-  const { pathname } = request.nextUrl;
-  if (pathname === "/login" || pathname.startsWith("/api/access")) return NextResponse.next();
-  const cookie = request.cookies.get(accessCookieName())?.value;
-  if (await cookieMatches(cookie, accessPassword())) return NextResponse.next();
-  if (pathname.startsWith("/api/")) {
-    return NextResponse.json({ error: "Sign in to open this competition desk." }, { status: 401 });
+export function proxy(request: NextRequest) {
+  // Only steer page navigation here. Each API route checks the stored session.
+  if (!guestMode() || isAccessToken(request.cookies.get(GUEST_COOKIE)?.value)) {
+    return NextResponse.next();
   }
-  const login = new URL("/login", request.url);
-  login.searchParams.set("next", pathname);
-  return NextResponse.redirect(login);
+  return NextResponse.redirect(new URL("/play", request.url), {
+    headers: { "cache-control": "private, no-store" },
+  });
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest).*)"],
+  matcher: ["/", "/new", "/games/:path*"],
 };

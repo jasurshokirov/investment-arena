@@ -20,25 +20,42 @@ npm install
 npm run dev
 ```
 
-The app uses an embedded Postgres-compatible database when `DATABASE_URL` is unset. Local data lives in `.pglite/`.
+`npm run dev` uses an embedded Postgres-compatible database when `DATABASE_URL` is unset. Local data lives in `.pglite/`. A production server requires Postgres.
 
 Optional environment variables:
 
-- `OPENROUTER_API_KEY` — free-model briefs and SAM decisions through OpenRouter
+- `OPENROUTER_API_KEY` — optional model-generated briefs and rival decisions through OpenRouter
 - `OLLAMA_BASE_URL` — optional local OpenAI-compatible model server
-- `ARENA_ACCESS_PASSWORD` — when set, the desk asks for this password before it opens
 
-## Deploy on Vercel
+Without an AI key, the arena uses the built-in scenario generator and SAM and JAS policies. Reference quotes come from Yahoo Finance when available, with a labeled snapshot fallback for supported tickers.
 
-Vercel does not provide the Grok Build sign-in or database. Before the first deploy, add these environment variables in the Vercel project:
+## Deploy on Vercel with Neon
 
-- `DATABASE_URL` — a Postgres connection string. Use the pooled string for the app if your provider gives one, and keep the direct string in `DATABASE_URL_UNPOOLED` for migrations.
-- `ARENA_ACCESS_PASSWORD` — a password only you know. The published desk stays closed until this is set.
-- `OPENROUTER_API_KEY` — optional. Without it, SAM Ltd. and JAS CORP use their built-in policies.
+You can deploy from the source folder with no GitHub connection. Choose your **personal** Vercel scope when linking the project:
 
-The production build runs the SQL migrations against that database. Local competitions stored in `.pglite/` are not copied to Vercel.
+```bash
+npx vercel@latest login
+npx vercel@latest link
+```
 
-Without an AI key, the arena uses a deterministic scenario model and a research-style SAM policy. Live quotes come from Yahoo Finance when that request succeeds. If it fails and every selected ticker is in the labeled reference snapshot, the game starts from that snapshot and says so. Company news and FRED series are not wired in this release.
+In Vercel, [connect a Neon database](https://neon.com/docs/guides/vercel-native-integration) or set these under **Settings → Environment Variables**:
+
+- `DATABASE_URL`: the pooled Neon connection string for the app. If your integration provides `DATABASE_URL_POOLED`, the runtime prefers it.
+- `DATABASE_URL_UNPOOLED`: the direct connection string to the **same database**, for the build's SQL migrations. Set it if `DATABASE_URL` is pooled.
+- `ARENA_INVITE_TOKEN`: a random 64-character lowercase hex secret. Generate it with `openssl rand -hex 32` and save it in Vercel, not in source control.
+- `OPENROUTER_API_KEY`: optional. Set a key from your own OpenRouter account if you want model-generated decisions.
+
+Set these for Production. If you also deploy previews, use a separate Neon branch and invite for them. The Vercel build applies any pending migrations. Deploy with:
+
+```bash
+npx vercel@latest deploy --prod
+```
+
+Use the production URL from Vercel and share `https://YOUR-PRODUCTION-DOMAIN/play#YOUR_INVITE_TOKEN`. Do not send the fragment as a query parameter or use the plain domain as the first-time invite. Keep any Vercel account gate off the production domain so guests can reach the invite screen. Anyone with the full link can join, so send it directly to the people you want to invite.
+
+Guests can play on their phone without a Grok Build, Gmail, or Vercel login. Each browser gets its own guest session, which is reused on return. Bookmarks can use the plain URL after the first visit. A different browser or device starts a separate desk; clearing the session cookie or letting it expire loses access to that desk. Changing the invite token stops new guests from using the old link; it does not sign out existing guests.
+
+A new Neon database starts empty. Neither the local `.pglite/` games nor existing games from the Grok Build app are copied by deploying. The Grok Build version still uses its own sign-in and database.
 
 ## Tests
 

@@ -3,8 +3,6 @@ import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 
 const databaseUrl = process.env.DATABASE_URL_POOLED?.trim() || process.env.DATABASE_URL?.trim() || "";
-const published =
-  (process.env.CURSOR_APP_ID?.trim() ?? "") !== "" || (process.env.VERCEL?.trim() ?? "") !== "";
 
 type Queryable = {
   query: <T>(text: string, params?: unknown[]) => Promise<{ rows: T[] }>;
@@ -65,11 +63,6 @@ async function getClient(): Promise<Queryable> {
       },
     };
   }
-  const building =
-    process.env.npm_lifecycle_event === "build" || process.env.NEXT_PHASE === "phase-production-build";
-  if (published && !building) {
-    throw new Error("DATABASE_URL is not set. Add a Postgres connection string before opening the hosted app.");
-  }
   const db = await getLocal();
   return {
     query: async <T>(text: string, params: unknown[] = []) => {
@@ -85,6 +78,9 @@ function getPool(): pg.Pool {
 }
 
 async function getLocal(): Promise<PGlite> {
+  if (process.env.NODE_ENV === "production" || process.env.CURSOR_APP_ID || process.env.VERCEL) {
+    throw new Error("DATABASE_URL is not set. Add a Postgres connection string before opening the hosted app.");
+  }
   cache.dbLocal ??= startLocal().catch((error: unknown) => {
     cache.dbLocal = undefined;
     throw error;
@@ -93,7 +89,7 @@ async function getLocal(): Promise<PGlite> {
 }
 
 async function startLocal(): Promise<PGlite> {
-  const db = new PGlite(process.env.NODE_ENV === "production" ? undefined : ".pglite");
+  const db = new PGlite(".pglite");
   try {
     await db.exec("create table if not exists schema_migrations (name text primary key)");
     const done = new Set(

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { getGameView, placeOrder } from "@/lib/game/service";
-import { json, rejectCrossSite, requireViewer, viewerKey } from "@/lib/http";
+import { json, rejectCrossSite, requireViewer } from "@/lib/http";
 
 const orderSchema = z.object({
   ticker: z.string(),
@@ -18,8 +18,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const { id } = await context.params;
   try {
     const body = orderSchema.parse(await request.json());
-    await placeOrder(viewerKey(identity), id, body);
-    const game = await getGameView(viewerKey(identity), id);
+    await placeOrder(identity, id, body);
+    const game = await getGameView(identity, id);
     return json({ game });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Order rejected.";

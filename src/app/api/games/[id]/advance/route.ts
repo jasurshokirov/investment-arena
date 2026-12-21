@@ -1,5 +1,5 @@
 import { advanceGame } from "@/lib/game/service";
-import { json, rejectCrossSite, requireViewer, viewerKey } from "@/lib/http";
+import { json, rejectCrossSite, requireViewer } from "@/lib/http";
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const blocked = rejectCrossSite(request);
@@ -8,7 +8,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   if (identity instanceof Response) return identity;
   const { id } = await context.params;
   try {
-    const game = await advanceGame(viewerKey(identity), id);
+    const game = await advanceGame(identity, id);
     return json({ game });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Could not prepare the next session.";

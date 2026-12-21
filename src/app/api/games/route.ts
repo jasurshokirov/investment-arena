@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { createGame, defaultWindow, listGames } from "@/lib/game/service";
-import { json, rejectCrossSite, requireViewer, viewerKey } from "@/lib/http";
+import { json, rejectCrossSite, requireViewer } from "@/lib/http";
 import { PRESETS } from "@/lib/universe";
 
 const createSchema = z.object({
@@ -23,7 +23,7 @@ const createSchema = z.object({
 export async function GET(request: Request) {
   const identity = await requireViewer(request);
   if (identity instanceof Response) return identity;
-  const games = await listGames(viewerKey(identity));
+  const games = await listGames(identity);
   return json({ games, defaults: defaultWindow(), presets: PRESETS });
 }
 
@@ -34,7 +34,7 @@ export async function POST(request: Request) {
   if (identity instanceof Response) return identity;
   try {
     const body = createSchema.parse(await request.json());
-    const id = await createGame(viewerKey(identity), body);
+    const id = await createGame(identity, body);
     return json({ id }, 201);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Could not create the competition.";
