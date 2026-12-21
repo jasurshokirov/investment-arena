@@ -24,11 +24,9 @@ The app uses an embedded Postgres-compatible database when `DATABASE_URL` is uns
 Optional environment variables:
 
 - `OPENROUTER_API_KEY` — free-model briefs and SAM decisions through OpenRouter
-- `FINNHUB_API_KEY` — reserved for company news when a key is available
-- `FRED_API_KEY` — reserved for economic series when a key is available
 - `OLLAMA_BASE_URL` — optional local OpenAI-compatible model server
 
-Without an AI key, the arena uses a deterministic scenario model and a research-style SAM policy. Live quotes come from Yahoo Finance when that request succeeds. If it fails and every selected ticker is in the labeled reference snapshot, the game starts from that snapshot and says so.
+Without an AI key, the arena uses a deterministic scenario model and a research-style SAM policy. Live quotes come from Yahoo Finance when that request succeeds. If it fails and every selected ticker is in the labeled reference snapshot, the game starts from that snapshot and says so. Company news and FRED series are not wired in this release.
 
 ## Tests
 
