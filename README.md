@@ -26,6 +26,17 @@ Optional environment variables:
 
 - `OPENROUTER_API_KEY` — free-model briefs and SAM decisions through OpenRouter
 - `OLLAMA_BASE_URL` — optional local OpenAI-compatible model server
+- `ARENA_ACCESS_PASSWORD` — when set, the desk asks for this password before it opens
+
+## Deploy on Vercel
+
+Vercel does not provide the Grok Build sign-in or database. Before the first deploy, add these environment variables in the Vercel project:
+
+- `DATABASE_URL` — a Postgres connection string. Use the pooled string for the app if your provider gives one, and keep the direct string in `DATABASE_URL_UNPOOLED` for migrations.
+- `ARENA_ACCESS_PASSWORD` — a password only you know. The published desk stays closed until this is set.
+- `OPENROUTER_API_KEY` — optional. Without it, SAM Ltd. and JAS CORP use their built-in policies.
+
+The production build runs the SQL migrations against that database. Local competitions stored in `.pglite/` are not copied to Vercel.
 
 Without an AI key, the arena uses a deterministic scenario model and a research-style SAM policy. Live quotes come from Yahoo Finance when that request succeeds. If it fails and every selected ticker is in the labeled reference snapshot, the game starts from that snapshot and says so. Company news and FRED series are not wired in this release.
 
