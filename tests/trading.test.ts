@@ -214,6 +214,9 @@ describe("pricing and scoring", () => {
       equityCurve: [{ equity: 100000 }, { equity: 101000 }],
       benchmarkCurve: [{ equity: 100 }, { equity: 100.5 }],
     });
-    expect(short.riskAdjusted).not.toBe(0);
+    expect(short.riskMethod).toBe("single-session-fallback");
+    expect(short.riskAdjusted).toBe(0);
+    expect(short.singleSessionFallback).not.toBe(0);
+    expect(short.riskScore).toBe(50);
   });
 });

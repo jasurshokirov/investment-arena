@@ -130,6 +130,7 @@ export type GameView = {
 
 export type RivalView = {
   name: string;
+  joined: boolean;
   cash: number;
   equity: number;
   invested: number;
@@ -146,6 +147,8 @@ export type ScoreView = {
   totalReturnPct: number;
   maxDrawdownPct: number;
   riskAdjusted: number;
+  riskMethod?: "volatility" | "single-session-fallback" | "none";
+  singleSessionFallback?: number | null;
   benchmarkReturnPct: number;
   benchmarkRelativePct: number;
   combined: number;

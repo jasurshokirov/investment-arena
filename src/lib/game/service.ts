@@ -272,13 +272,6 @@ export async function placeOrder(
   if (!quantity || !Number.isFinite(quantity) || quantity <= 0) throw new Error("Enter a quantity or cash amount.");
 
   const portfolio = await portfolioByParticipant(gameId, "player");
-  if (input.clientOrderId) {
-    const duplicate = await sql<{ id: string }>(
-      `select id from orders where portfolio_id = $1 and client_order_id = $2 limit 1`,
-      [portfolio.id, input.clientOrderId],
-    );
-    if (duplicate[0]) return;
-  }
   await executePortfolioOrder({
     game,
     sessionId: session.id,
@@ -585,11 +578,6 @@ export async function getGameView(viewer: Viewer, gameId: string): Promise<GameV
     [gameId],
   );
 
-  if (game.status === "active" || game.status === "advancing") {
-    await ensureRival(gameId, "jas", "JAS CORP");
-    const sessionNow = await currentSession(gameId);
-    await runRivalTurn(gameId, sessionNow.id, "jas");
-  }
   const player = await portfolioByParticipant(gameId, "player");
   const sam = await portfolioByParticipant(gameId, "sam");
   const jas = await portfolioByParticipantOptional(gameId, "jas");
@@ -845,9 +833,24 @@ async function generateAiBrief(input: {
 }
 
 async function runCompetitorTurns(gameId: string, sessionId: string): Promise<void> {
-  await ensureRival(gameId, "jas", "JAS CORP");
+  await migrateLegacyRival(gameId);
   await runRivalTurn(gameId, sessionId, "sam");
-  await runRivalTurn(gameId, sessionId, "jas");
+  const jas = await portfolioByParticipantOptional(gameId, "jas");
+  if (jas) await runRivalTurn(gameId, sessionId, "jas");
+}
+
+async function migrateLegacyRival(gameId: string): Promise<void> {
+  const existing = await portfolioByParticipantOptional(gameId, "jas");
+  if (existing) return;
+  const claimed = await sql<{ game_id: string }>(
+    `insert into legacy_rival_migrations (game_id, note)
+     values ($1, 'JAS CORP joined at the next explicit session advance')
+     on conflict do nothing
+     returning game_id`,
+    [gameId],
+  );
+  if (!claimed[0]) return;
+  await ensureRival(gameId, "jas", "JAS CORP");
 }
 
 async function ensureRival(gameId: string, participant: "jas", displayName: string): Promise<void> {
@@ -889,6 +892,30 @@ async function runRivalTurn(gameId: string, sessionId: string, participant: "sam
     [portfolio.id, sessionId],
   );
   if (already[0]) return;
+  const claimed = await sql<{ portfolio_id: string }>(
+    `insert into rival_turn_claims (portfolio_id, session_id)
+     values ($1,$2)
+     on conflict do nothing
+     returning portfolio_id`,
+    [portfolio.id, sessionId],
+  );
+  if (!claimed[0]) return;
+  try {
+    await runClaimedRivalTurn(gameId, sessionId, participant, game, portfolio.id);
+  } catch (error) {
+    await sql(`delete from rival_turn_claims where portfolio_id = $1 and session_id = $2`, [portfolio.id, sessionId]);
+    throw error;
+  }
+}
+
+async function runClaimedRivalTurn(
+  gameId: string,
+  sessionId: string,
+  participant: "sam" | "jas",
+  game: GameRow,
+  portfolioId: string,
+): Promise<void> {
+  const portfolio = { id: portfolioId };
   const prices = await sql<{ ticker: string; close: string; previous_close: string }>(
     `select ticker, close, previous_close from market_prices where session_id = $1`,
     [sessionId],
@@ -1057,9 +1084,35 @@ async function executePortfolioOrder(input: {
   if (!priceRow[0]) throw new TradeError("No session price is available.");
 
   return withTransaction(async (tx) => {
-    const cashRow = await tx.query<{ amount: string }>(`select amount from cash_balances where portfolio_id = $1`, [
-      input.portfolioId,
-    ]);
+    const cashRow = await tx.query<{ amount: string }>(
+      `select amount from cash_balances where portfolio_id = $1 for update`,
+      [input.portfolioId],
+    );
+    if (input.clientOrderId) {
+      const existingClient = await tx.query<{ id: string }>(
+        `select id from orders where portfolio_id = $1 and client_order_id = $2 limit 1`,
+        [input.portfolioId, input.clientOrderId],
+      );
+      if (existingClient.rows[0]) return existingClient.rows[0].id;
+    }
+    const fingerprint = `${input.ticker}|${input.side}|${Number(input.quantity).toFixed(6)}`;
+    const bucket = Math.floor(Date.now() / 10000);
+    const claimed = await tx.query<{ fingerprint: string }>(
+      `insert into order_idempotency (portfolio_id, session_id, fingerprint, bucket)
+       values ($1,$2,$3,$4)
+       on conflict do nothing
+       returning fingerprint`,
+      [input.portfolioId, input.sessionId, fingerprint, bucket],
+    );
+    if (!claimed.rows[0]) {
+      const prior = await tx.query<{ order_id: string | null }>(
+        `select order_id from order_idempotency
+         where portfolio_id = $1 and session_id = $2 and fingerprint = $3 and bucket = $4`,
+        [input.portfolioId, input.sessionId, fingerprint, bucket],
+      );
+      if (prior.rows[0]?.order_id) return prior.rows[0].order_id;
+      throw new TradeError("This order is already being processed.");
+    }
     const lotRows = await tx.query<Lot>(
       `select id, ticker, quantity, remaining, cost_per_share as "costPerShare" from lots where portfolio_id = $1`,
       [input.portfolioId],
@@ -1156,6 +1209,11 @@ async function executePortfolioOrder(input: {
         [input.portfolioId, input.ticker, fill.positionQuantity, fill.averageCost],
       );
     }
+    await tx.query(
+      `update order_idempotency set order_id = $5
+       where portfolio_id = $1 and session_id = $2 and fingerprint = $3 and bucket = $4`,
+      [input.portfolioId, input.sessionId, fingerprint, bucket, orderId],
+    );
     return orderId;
   });
 }
@@ -1303,7 +1361,6 @@ async function finishGame(gameId: string): Promise<void> {
   const game = (await sql<GameRow>(`select * from games where id = $1`, [gameId]))[0];
   const session = await currentSession(gameId);
   await refreshEquity(gameId, session.id);
-  await ensureRival(gameId, "jas", "JAS CORP");
   const priceRows = await sql<{ ticker: string; close: string; previous_close: string }>(
     `select ticker, close, previous_close from market_prices where session_id = $1`,
     [session.id],
@@ -1317,7 +1374,7 @@ async function finishGame(gameId: string): Promise<void> {
   );
   const player = await portfolioByParticipant(gameId, "player");
   const sam = await portfolioByParticipant(gameId, "sam");
-  const jas = await portfolioByParticipant(gameId, "jas");
+  const jas = await portfolioByParticipantOptional(gameId, "jas");
   const playerCurve = await sql<{ equity: string }>(
     `select equity from equity_points where portfolio_id = $1 order by session_index`,
     [player.id],
@@ -1326,10 +1383,12 @@ async function finishGame(gameId: string): Promise<void> {
     `select equity from equity_points where portfolio_id = $1 order by session_index`,
     [sam.id],
   );
-  const jasCurve = await sql<{ equity: string }>(
-    `select equity from equity_points where portfolio_id = $1 order by session_index`,
-    [jas.id],
-  );
+  const jasCurve = jas
+    ? await sql<{ equity: string }>(
+        `select equity from equity_points where portfolio_id = $1 order by session_index`,
+        [jas.id],
+      )
+    : [];
   const bench = await sql<{ close: string }>(
     `select p.close from market_prices p join market_sessions s on s.id = p.session_id
      where p.game_id = $1 and p.ticker = $2 order by s.session_index`,
@@ -1346,20 +1405,22 @@ async function finishGame(gameId: string): Promise<void> {
     equityCurve: samCurve.map((row) => ({ equity: n(row.equity) })),
     benchmarkCurve: benchCurve,
   });
-  const jasScore = scorePortfolio({
-    startingCapital: n(game.starting_capital),
-    equityCurve: jasCurve.map((row) => ({ equity: n(row.equity) })),
-    benchmarkCurve: benchCurve,
-  });
+  const jasScore = jas
+    ? scorePortfolio({
+        startingCapital: n(game.starting_capital),
+        equityCurve: jasCurve.map((row) => ({ equity: n(row.equity) })),
+        benchmarkCurve: benchCurve,
+      })
+    : null;
   const ranked = [
     { name: "You", score: playerScore.combined },
     { name: "SAM Ltd.", score: samScore.combined },
-    { name: "JAS CORP", score: jasScore.combined },
+    ...(jasScore ? [{ name: "JAS CORP", score: jasScore.combined }] : []),
   ].sort((a, b) => b.score - a.score);
   const payload = {
     player: scoreView(playerCurve, playerScore, n(game.starting_capital)),
     sam: scoreView(samCurve, samScore, n(game.starting_capital)),
-    jas: scoreView(jasCurve, jasScore, n(game.starting_capital)),
+    jas: jasScore ? scoreView(jasCurve, jasScore, n(game.starting_capital)) : undefined,
     winner: ranked[0].score === ranked[1].score ? "Tie" : ranked[0].name,
     analysis: analyzePlayer({
       trades: playerTrades.map((trade) => ({
@@ -1392,6 +1453,8 @@ function scoreView(
     totalReturnPct: number;
     maxDrawdownPct: number;
     riskAdjusted: number;
+    riskMethod: "volatility" | "single-session-fallback" | "none";
+    singleSessionFallback: number | null;
     benchmarkReturnPct: number;
     benchmarkRelativePct: number;
     combined: number;
@@ -1403,6 +1466,8 @@ function scoreView(
     totalReturnPct: score.totalReturnPct,
     maxDrawdownPct: score.maxDrawdownPct,
     riskAdjusted: score.riskAdjusted,
+    riskMethod: score.riskMethod,
+    singleSessionFallback: score.singleSessionFallback,
     benchmarkReturnPct: score.benchmarkReturnPct,
     benchmarkRelativePct: score.benchmarkRelativePct,
     combined: score.combined,
@@ -1563,6 +1628,7 @@ function rivalView(
   if (!book) {
     return {
       name,
+      joined: false,
       cash: startingCapital,
       equity: startingCapital,
       invested: 0,
@@ -1576,6 +1642,7 @@ function rivalView(
   }
   return {
     name,
+    joined: true,
     cash: book.cash,
     equity: book.equity,
     invested: book.invested,

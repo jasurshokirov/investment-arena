@@ -288,7 +288,16 @@ export function SamView() {
   if (!game) return null;
   return (
     <div className="grid items-start gap-6 xl:grid-cols-2">
-      <RivalBook gameId={game.id} currency={game.baseCurrency} rival={game.jas} note="JAS CORP sizes positions against sector valuation, signed event impact, leverage, and cash. It does not see your orders or SAM's orders." />
+      {game.jas.joined ? (
+        <RivalBook gameId={game.id} currency={game.baseCurrency} rival={game.jas} note="JAS CORP sizes positions against sector valuation, signed event impact, leverage, and cash. It does not see your orders or SAM's orders." />
+      ) : (
+        <Card>
+          <CardHeader>
+            <CardTitle>JAS CORP</CardTitle>
+            <CardDescription>This older competition does not yet include JAS CORP. Opening the desk does not change the book. JAS CORP joins when you press Next day.</CardDescription>
+          </CardHeader>
+        </Card>
+      )}
       <RivalBook gameId={game.id} currency={game.baseCurrency} rival={game.sam} note="SAM Ltd. is the original institutional rival. Its reasoning stays closed until you ask." />
     </div>
   );
@@ -407,7 +416,7 @@ export function ResultsView() {
     ["Final portfolio value", formatMoney(game.results.player.finalEquity, game.baseCurrency), formatMoney(game.results.sam.finalEquity, game.baseCurrency), jas ? formatMoney(jas.finalEquity, game.baseCurrency) : "—"],
     ["Total return", formatPct(game.results.player.totalReturnPct), formatPct(game.results.sam.totalReturnPct), jas ? formatPct(jas.totalReturnPct) : "—"],
     ["Maximum drawdown", formatPct(-game.results.player.maxDrawdownPct), formatPct(-game.results.sam.maxDrawdownPct), jas ? formatPct(-jas.maxDrawdownPct) : "—"],
-    ["Risk-adjusted score", game.results.player.riskAdjusted.toFixed(2), game.results.sam.riskAdjusted.toFixed(2), jas ? jas.riskAdjusted.toFixed(2) : "—"],
+    ["Risk-adjusted score", riskLabel(game.results.player), riskLabel(game.results.sam), jas ? riskLabel(jas) : "—"],
     ["Benchmark-relative return", formatPct(game.results.player.benchmarkRelativePct ?? 0), formatPct(game.results.sam.benchmarkRelativePct ?? 0), jas ? formatPct(jas.benchmarkRelativePct ?? 0) : "—"],
     ["Combined score", game.results.player.combined.toFixed(1), game.results.sam.combined.toFixed(1), jas ? jas.combined.toFixed(1) : "—"],
   ];
@@ -421,7 +430,7 @@ export function ResultsView() {
       <CardHeader>
         <CardTitle>{game.results.winner === "Tie" ? "The book ends in a tie" : `${game.results.winner} wins`}</CardTitle>
         <CardDescription>
-          Combined score = 50% return + 20% risk-adjusted performance + 20% drawdown control + 10% benchmark-relative result. Each component is scaled to 0–100 before the weights are applied.
+          Combined score = 50% return + 20% risk-adjusted performance + 20% drawdown control + 10% benchmark-relative result. Each component is scaled to 0–100 before the weights are applied. A volatility-based risk ratio needs at least two session returns. A one-day result is labeled as a fallback and is not treated as that ratio.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -479,6 +488,16 @@ function Stat({ label, value, hint, tone }: { label: string; value: string; hint
       </CardHeader>
     </Card>
   );
+}
+
+function riskLabel(score: { riskAdjusted: number; riskMethod?: string; singleSessionFallback?: number | null }): string {
+  if (score.riskMethod === "single-session-fallback") {
+    const fallback = score.singleSessionFallback == null ? "n/a" : score.singleSessionFallback.toFixed(2);
+    return `Not a volatility ratio. Single-session fallback ${fallback}`;
+  }
+  if (score.riskMethod === "none") return "Not available";
+  if (!score.riskMethod) return `${score.riskAdjusted.toFixed(2)} · earlier scoring version`;
+  return score.riskAdjusted.toFixed(2);
 }
 
 function HoldingsTable({
