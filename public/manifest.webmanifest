@@ -1,0 +1,9 @@
+{
+  "name": "AI Investment Arena",
+  "short_name": "Arena",
+  "description": "Compete against SAM Ltd. in a simulated stock market.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b1016",
+  "theme_color": "#0b1016"
+}

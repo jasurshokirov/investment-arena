@@ -1,0 +1,87 @@
+import type { Fundamentals } from "../fundamentals";
+import type { SamDecision } from "../ai/schemas";
+
+export type SamContext = {
+  cash: number;
+  equity: number;
+  positions: { ticker: string; quantity: number; marketValue: number; weight: number; unrealizedPct: number }[];
+  prices: Record<string, number>;
+  returns: Record<string, number>;
+  fundamentals: Fundamentals[];
+  events: { headline: string; summary: string; exposures: { ticker: string; exposure: number }[] }[];
+  sectors: Record<string, string>;
+  maxPositionPct: number;
+};
+
+export function decideSamDeterministic(context: SamContext): SamDecision {
+  const scores = context.fundamentals.map((row) => {
+    const eventTilt = context.events.reduce((sum, event) => {
+      const exposure = event.exposures.find((item) => item.ticker === row.ticker)?.exposure ?? 0;
+      return sum + exposure;
+    }, 0);
+    const valuation = row.peRatio > 0 ? Math.max(-1, Math.min(1, (28 - row.peRatio) / 28)) : 0;
+    const growth = Math.max(-1, Math.min(1, row.revenueGrowth * 2));
+    const quality = Math.max(-1, Math.min(1, row.operatingMargin * 2));
+    const revision = row.analystRevision;
+    const held = context.positions.find((position) => position.ticker === row.ticker);
+    const stretch = held && held.unrealizedPct > 18 ? -0.25 : 0;
+    const score = valuation * 0.3 + growth * 0.3 + quality * 0.2 + eventTilt * 0.25 + revision * 0.2 + stretch;
+    return { ticker: row.ticker, score, held };
+  });
+
+  scores.sort((a, b) => b.score - a.score);
+  const orders: SamDecision["orders"] = [];
+
+  for (const position of context.positions) {
+    const scored = scores.find((row) => row.ticker === position.ticker);
+    if (!scored) continue;
+    if (scored.score < -0.15 || position.weight > context.maxPositionPct / 100) {
+      orders.push({
+        ticker: position.ticker,
+        side: "sell",
+        allocationPct: Math.min(100, Math.max(25, position.weight * 100)),
+        orderType: "market",
+      });
+    }
+  }
+
+  const cashWeight = context.equity > 0 ? context.cash / context.equity : 1;
+  if (cashWeight > 0.12) {
+    for (const row of scores.slice(0, 3)) {
+      if (row.score < 0.12) continue;
+      if (orders.some((order) => order.ticker === row.ticker)) continue;
+      const currentWeight = (row.held?.weight ?? 0) * 100;
+      const target = Math.min(context.maxPositionPct, 18);
+      const add = Math.max(0, Math.min(15, target - currentWeight));
+      if (add >= 4) {
+        orders.push({
+          ticker: row.ticker,
+          side: "buy",
+          allocationPct: Number(add.toFixed(2)),
+          orderType: "market",
+        });
+      }
+    }
+  }
+
+  const lead = scores[0];
+  return {
+    orders: orders.slice(0, 4),
+    thesis: lead
+      ? `SAM is emphasizing ${lead.ticker} where valuation, growth, and the current event tape line up, while keeping cash available if the opportunity set is thin.`
+      : "SAM is holding cash because no name currently clears its research screen.",
+    evidence: [
+      "Public session news and company developments only",
+      "Current portfolio weights and cash",
+      "Simulated fundamentals and valuation multiples",
+    ],
+    expectedCatalyst: "The next few sessions should confirm whether the event impulse persists in fundamentals.",
+    risks: ["Event reversal", "Concentration in one sector", "Valuation compression"],
+    invalidation: "A sharp deterioration in margins or a reversal of the cited catalyst.",
+    confidence: lead ? Math.max(0.35, Math.min(0.78, 0.5 + lead.score / 3)) : 0.4,
+    summary:
+      orders.length === 0
+        ? "SAM held cash and existing positions. No order cleared the research and risk screen."
+        : `SAM submitted ${orders.length} market order${orders.length === 1 ? "" : "s"} after reviewing the shared session information.`,
+  };
+}
