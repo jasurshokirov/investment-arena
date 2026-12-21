@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import { EquityChart } from "@/components/arena/equity-chart";
 import { PriceChart } from "@/components/arena/price-chart";
@@ -14,12 +15,20 @@ export function DashboardView() {
   if (!game) return null;
   return (
     <div className="grid gap-4">
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-        <Stat label="Portfolio value" value={formatMoney(game.equity, game.baseCurrency)} />
-        <Stat label="Cash" value={formatMoney(game.cash, game.baseCurrency)} />
-        <Stat label="Day P&L" value={formatMoney(game.dailyPnl, game.baseCurrency)} tone={game.dailyPnl} />
-        <Stat label="SAM Ltd." value={formatMoney(game.sam.equity, game.baseCurrency)} hint={formatPct(game.sam.totalReturnPct)} tone={game.sam.totalReturnPct} />
-        <Stat label="JAS CORP" value={formatMoney(game.jas.equity, game.baseCurrency)} hint={formatPct(game.jas.totalReturnPct)} tone={game.jas.totalReturnPct} />
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <Stat label="Total equity" value={formatMoney(game.equity, game.baseCurrency)} />
+        <Stat label="Available cash" value={formatMoney(game.cash, game.baseCurrency)} />
+        <Stat label="Invested capital" value={formatMoney(game.invested, game.baseCurrency)} />
+        <Stat label="Holdings" value={String(game.holdingsCount)} />
+        <Stat label="Unrealized P/L" value={formatMoney(game.unrealizedPnl, game.baseCurrency)} tone={game.unrealizedPnl} />
+        <Stat label="Realized P/L" value={formatMoney(game.realizedPnl, game.baseCurrency)} tone={game.realizedPnl} />
+        <Stat label="Today" value={formatMoney(game.dailyPnl, game.baseCurrency)} tone={game.dailyPnl} />
+        <Stat label="Total return" value={formatPct(game.totalReturnPct)} tone={game.totalReturnPct} />
+      </div>
+      <div className="grid gap-3 md:grid-cols-3">
+        <Stat label="You" value={formatMoney(game.equity, game.baseCurrency)} hint={`${formatPct(game.totalReturnPct)} · cash ${formatMoney(game.cash, game.baseCurrency)}`} tone={game.totalReturnPct} />
+        <Stat label="SAM Ltd." value={formatMoney(game.sam.equity, game.baseCurrency)} hint={`${formatPct(game.sam.totalReturnPct)} · cash ${formatMoney(game.sam.cash, game.baseCurrency)}`} tone={game.sam.totalReturnPct} />
+        <Stat label="JAS CORP" value={formatMoney(game.jas.equity, game.baseCurrency)} hint={`${formatPct(game.jas.totalReturnPct)} · cash ${formatMoney(game.jas.cash, game.baseCurrency)}`} tone={game.jas.totalReturnPct} />
       </div>
       <Card>
         <CardHeader>
@@ -36,7 +45,7 @@ export function DashboardView() {
             <CardTitle>Open positions</CardTitle>
           </CardHeader>
           <CardContent>
-            <PositionList currency={game.baseCurrency} positions={game.positions} empty="No positions yet. Use Trading to put capital to work." />
+            <HoldingsTable currency={game.baseCurrency} positions={game.positions} empty="No positions yet. Use Trading to put capital to work." />
           </CardContent>
         </Card>
         <Card>
@@ -121,10 +130,13 @@ export function NewsView() {
           <CardHeader>
             <CardTitle>{event.headline}</CardTitle>
             <CardDescription>
-              {event.scope} · {event.source === "ai" ? "AI brief" : "Scenario model"}
+              {event.category} · {event.sentiment} · lasts {event.durationSessions} session{event.durationSessions === 1 ? "" : "s"} · {event.source === "ai" ? "AI brief" : "Scenario model"}
             </CardDescription>
           </CardHeader>
-          <CardContent>{event.summary}</CardContent>
+          <CardContent>
+            <p>{event.summary}</p>
+            <p className="mt-2 text-xs text-muted-foreground">Estimated impact {formatPct(event.magnitude * 100)}. Prices move only through the pricing engine.</p>
+          </CardContent>
         </Card>
       ))}
       <Card>
@@ -154,6 +166,8 @@ export function TradingView() {
   const [side, setSide] = useState<"buy" | "sell">("buy");
   const [quantity, setQuantity] = useState("");
   const [notional, setNotional] = useState("");
+  const [preview, setPreview] = useState(false);
+  const [result, setResult] = useState<string | null>(null);
   const tradable = useMemo(
     () => game?.prices.filter((row) => game.fundamentals.some((item) => item.ticker === row.ticker)) ?? [],
     [game],
@@ -188,29 +202,50 @@ export function TradingView() {
           </div>
           <Input value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="Quantity, including fractions" />
           <Input value={notional} onChange={(event) => setNotional(event.target.value)} placeholder={`Or cash amount in ${game.baseCurrency}`} />
-          <Button
-            disabled={busy || game.status !== "active" || !current}
-            onClick={() => {
-              const parsedQty = quantity ? Number(quantity) : undefined;
-              const parsedNotional = !quantity && notional ? Number(notional) : undefined;
-              if ((parsedQty != null && (!Number.isFinite(parsedQty) || parsedQty <= 0)) || (parsedNotional != null && (!Number.isFinite(parsedNotional) || parsedNotional <= 0))) {
-                return;
-              }
-              void trade({
-                ticker: current,
-                side,
-                quantity: parsedQty,
-                notional: parsedNotional,
-              })
-                .then(() => {
-                  setQuantity("");
-                  setNotional("");
-                })
-                .catch(() => undefined);
-            }}
-          >
-            Submit order
+          <Button disabled={busy || game.status !== "active" || !current} onClick={() => setPreview(true)}>
+            Preview order
           </Button>
+          {preview ? (
+            <div className="rounded-lg border border-border p-3 text-sm">
+              <p>
+                {side.toUpperCase()} {quantity || "cash amount"} {current}
+                {notional && !quantity ? ` for ${notional} ${game.baseCurrency}` : ""}
+              </p>
+              <p className="text-muted-foreground">Market order. Slippage is 0.05%. Fees are zero. Confirm to send it once.</p>
+              <div className="mt-2 flex gap-2">
+                <Button variant="outline" onClick={() => setPreview(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  disabled={busy}
+                  onClick={() => {
+                    const parsedQty = quantity ? Number(quantity) : undefined;
+                    const parsedNotional = !quantity && notional ? Number(notional) : undefined;
+                    if ((parsedQty != null && (!Number.isFinite(parsedQty) || parsedQty <= 0)) || (parsedNotional != null && (!Number.isFinite(parsedNotional) || parsedNotional <= 0))) {
+                      return;
+                    }
+                    void trade({
+                      ticker: current,
+                      side,
+                      quantity: parsedQty,
+                      notional: parsedNotional,
+                      clientOrderId: crypto.randomUUID(),
+                    })
+                      .then(() => {
+                        setResult(`${side.toUpperCase()} ${current} filled.`);
+                        setQuantity("");
+                        setNotional("");
+                        setPreview(false);
+                      })
+                      .catch(() => setPreview(false));
+                  }}
+                >
+                  Confirm order
+                </Button>
+              </div>
+            </div>
+          ) : null}
+          {result ? <p className="text-sm text-primary">{result}</p> : null}
         </CardContent>
       </Card>
       <div className="grid gap-4">
@@ -252,7 +287,7 @@ export function SamView() {
   const { game } = useGame();
   if (!game) return null;
   return (
-    <div className="grid gap-6 xl:grid-cols-2">
+    <div className="grid items-start gap-6 xl:grid-cols-2">
       <RivalBook gameId={game.id} currency={game.baseCurrency} rival={game.jas} note="JAS CORP sizes positions against sector valuation, signed event impact, leverage, and cash. It does not see your orders or SAM's orders." />
       <RivalBook gameId={game.id} currency={game.baseCurrency} rival={game.sam} note="SAM Ltd. is the original institutional rival. Its reasoning stays closed until you ask." />
     </div>
@@ -267,7 +302,7 @@ function RivalBook({
 }: {
   gameId: string;
   currency: string;
-  rival: { name: string; cash: number; equity: number; totalReturnPct: number; positions: { ticker: string; quantity: number; marketValue: number; unrealizedPnl: number; weight: number }[]; actions: { decisionId: string; ticker: string; side: string; allocationPct: number; positionAfterPct: number }[] };
+  rival: { name: string; cash: number; equity: number; totalReturnPct: number; positions: { ticker: string; quantity: number; marketValue: number; unrealizedPnl: number; weight: number }[]; actions: { decisionId: string; ticker: string; side: string; quantity: number; allocationPct: number; positionAfterPct: number; risk: string }[] };
   note: string;
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
@@ -330,9 +365,11 @@ function RivalBook({
               </Button>
               {openId === action.decisionId && detail ? (
                 <div className="mt-3 space-y-1 text-sm">
+                  <p>{action.side.toUpperCase()} {action.ticker}{action.quantity ? ` · ${action.quantity}` : ""}</p>
                   <p>{detail.summary}</p>
                   <p className="text-muted-foreground">{detail.thesis}</p>
                   <p>Catalyst: {detail.expectedCatalyst}</p>
+                  <p>Main risk: {detail.risks?.[0] ?? action.risk}</p>
                   <p>Invalidation: {detail.invalidation}</p>
                   <p>Confidence: {(detail.confidence * 100).toFixed(0)}%</p>
                   {detail.evidence?.length ? <p>Evidence: {detail.evidence.join("; ")}</p> : null}
@@ -371,15 +408,27 @@ export function ResultsView() {
     ["Total return", formatPct(game.results.player.totalReturnPct), formatPct(game.results.sam.totalReturnPct), jas ? formatPct(jas.totalReturnPct) : "—"],
     ["Maximum drawdown", formatPct(-game.results.player.maxDrawdownPct), formatPct(-game.results.sam.maxDrawdownPct), jas ? formatPct(-jas.maxDrawdownPct) : "—"],
     ["Risk-adjusted score", game.results.player.riskAdjusted.toFixed(2), game.results.sam.riskAdjusted.toFixed(2), jas ? jas.riskAdjusted.toFixed(2) : "—"],
+    ["Benchmark-relative return", formatPct(game.results.player.benchmarkRelativePct ?? 0), formatPct(game.results.sam.benchmarkRelativePct ?? 0), jas ? formatPct(jas.benchmarkRelativePct ?? 0) : "—"],
     ["Combined score", game.results.player.combined.toFixed(1), game.results.sam.combined.toFixed(1), jas ? jas.combined.toFixed(1) : "—"],
   ];
+  const ranking = [
+    { name: "You", score: game.results.player.combined },
+    { name: "SAM Ltd.", score: game.results.sam.combined },
+    { name: "JAS CORP", score: jas?.combined ?? 0 },
+  ].sort((a, b) => b.score - a.score);
   return (
     <Card>
       <CardHeader>
         <CardTitle>{game.results.winner === "Tie" ? "The book ends in a tie" : `${game.results.winner} wins`}</CardTitle>
-        <CardDescription>Combined score weights return, risk-adjusted performance, drawdown control, and benchmark-relative results.</CardDescription>
+        <CardDescription>
+          Combined score = 50% return + 20% risk-adjusted performance + 20% drawdown control + 10% benchmark-relative result. Each component is scaled to 0–100 before the weights are applied.
+        </CardDescription>
       </CardHeader>
-        <CardContent className="space-y-3">
+      <CardContent className="space-y-3">
+        <EquityChart points={game.equityCurve} />
+        <div className="text-sm">
+          Ranking: {ranking.map((row, index) => `${index + 1}. ${row.name} (${row.score.toFixed(1)})`).join(" · ")}
+        </div>
         {rows.map((row) => (
           <div key={row[0]} className="rounded-lg bg-muted/40 px-3 py-2">
             <div className="text-xs text-muted-foreground">{row[0]}</div>
@@ -390,6 +439,31 @@ export function ResultsView() {
             </div>
           </div>
         ))}
+        {game.results.analysis ? (
+          <div className="space-y-1 text-sm">
+            <p className="font-medium">Your review</p>
+            <p>{game.results.analysis.bestTrade}</p>
+            <p>{game.results.analysis.worstTrade}</p>
+            <p>{game.results.analysis.biggestContributor}</p>
+            <p>{game.results.analysis.largestLoss}</p>
+            <p>{game.results.analysis.missedOpportunity}</p>
+            <p>{game.results.analysis.concentration}</p>
+            <p>{game.results.analysis.cashManagement}</p>
+          </div>
+        ) : null}
+        <div className="space-y-1 text-sm">
+          <p className="font-medium">Your trades</p>
+          {game.orders.filter((order) => order.participant === "player").map((order) => (
+            <p key={order.id}>
+              {order.side.toUpperCase()} {formatQty(order.quantity)} {order.ticker}
+              {order.price == null ? "" : ` at ${formatMoney(order.price, game.baseCurrency)}`}
+            </p>
+          ))}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button nativeButton={false} render={<Link href="/new" />}>Start new competition</Button>
+          <Button variant="outline" nativeButton={false} render={<Link href="/" />}>Return to lobby</Button>
+        </div>
       </CardContent>
     </Card>
   );
@@ -404,6 +478,44 @@ function Stat({ label, value, hint, tone }: { label: string; value: string; hint
         {hint ? <CardDescription className={pnlClass(tone ?? 0)}>{hint}</CardDescription> : null}
       </CardHeader>
     </Card>
+  );
+}
+
+function HoldingsTable({
+  positions,
+  currency,
+  empty,
+}: {
+  positions: { ticker: string; name: string; quantity: number; averageCost: number; price: number; marketValue: number; unrealizedPnl: number; returnPct: number; weight: number }[];
+  currency: string;
+  empty: string;
+}) {
+  const [open, setOpen] = useState<string | null>(null);
+  if (positions.length === 0) return <p className="text-sm text-muted-foreground">{empty}</p>;
+  return (
+    <div className="space-y-2">
+      {positions.map((position) => (
+        <button key={position.ticker} type="button" className="w-full rounded-lg border border-border px-3 py-2 text-left" onClick={() => setOpen(open === position.ticker ? null : position.ticker)}>
+          <div className="flex items-center justify-between gap-3 text-sm">
+            <span className="font-medium">{position.ticker}</span>
+            <span>{formatMoney(position.marketValue, currency)}</span>
+          </div>
+          <div className="mt-1 grid grid-cols-2 gap-1 text-xs text-muted-foreground md:grid-cols-4">
+            <span>{position.name}</span>
+            <span>{formatQty(position.quantity)} shares</span>
+            <span className={pnlClass(position.unrealizedPnl)}>{formatMoney(position.unrealizedPnl, currency)}</span>
+            <span>{(position.weight * 100).toFixed(1)}% of book</span>
+          </div>
+          {open === position.ticker ? (
+            <div className="mt-2 grid gap-1 text-xs">
+              <span>Average purchase price {formatMoney(position.averageCost, currency)}</span>
+              <span>Current price {formatMoney(position.price, currency)}</span>
+              <span>Return {formatPct(position.returnPct)}</span>
+            </div>
+          ) : null}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -426,8 +538,9 @@ function PositionList({
           </span>
           <span className="text-right">
             <span className="block">{formatMoney(position.marketValue, currency)}</span>
-            <span className={`text-xs ${pnlClass(position.unrealizedPnl)}`}>
-              {formatMoney(position.unrealizedPnl, currency)} · {(position.weight * 100).toFixed(1)}% of book
+            <span className="text-xs">
+              <span className={pnlClass(position.unrealizedPnl)}>{formatMoney(position.unrealizedPnl, currency)}</span>
+              <span className="text-muted-foreground"> · {(position.weight * 100).toFixed(1)}% of book</span>
             </span>
           </span>
         </div>

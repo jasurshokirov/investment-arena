@@ -5,6 +5,9 @@ export const eventSchema = z.object({
   headline: z.string().min(8).max(180),
   summary: z.string().min(12).max(600),
   magnitude: z.number().min(-0.05).max(0.05),
+  category: z.string().min(3).max(80).optional(),
+  sentiment: z.enum(["positive", "negative", "mixed"]).optional(),
+  durationSessions: z.number().int().min(1).max(5).optional(),
   exposures: z
     .array(
       z.object({

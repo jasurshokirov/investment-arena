@@ -9,27 +9,36 @@ export type GeneratedEvent = {
   magnitude: number;
   exposures: { ticker: string; exposure: number }[];
   source: "model" | "ai";
+  category: string;
+  sentiment: "positive" | "negative" | "mixed";
+  durationSessions: number;
 };
 
-const TEMPLATES: Record<string, { headline: string; summary: string; sector?: string; sign: number }[]> = {
+const TEMPLATES: Record<string, { headline: string; summary: string; sector?: string; sign: number; category?: string; duration?: number }[]> = {
   "ai-boom": [
     {
       headline: "Cloud providers lift AI infrastructure spending plans",
       summary: "Hyperscalers describe a larger multi-year buildout for accelerators, networking, and power.",
       sector: "Semiconductors",
       sign: 1,
+      category: "data-center investment expansion",
+      duration: 3,
     },
     {
       headline: "Enterprise buyers accelerate GPU cluster orders",
       summary: "Procurement notes point to longer lead times for high-end accelerators and servers.",
       sector: "Technology",
       sign: 1,
+      category: "data-center investment expansion",
+      duration: 2,
     },
     {
       headline: "Power and cooling suppliers report a fuller order book",
       summary: "Data-center buildouts pull through electrical equipment and server demand.",
       sector: "Industrials",
       sign: 1,
+      category: "data-center investment expansion",
+      duration: 2,
     },
   ],
   "semiconductor-crisis": [
@@ -180,6 +189,9 @@ export function generateModelEvents(input: {
       magnitude: Number(magnitude.toFixed(4)),
       exposures,
       source: "model",
+      category: template.category ?? (template.sector ? "sector development" : "market development"),
+      sentiment: magnitude > 0.002 ? "positive" : magnitude < -0.002 ? "negative" : "mixed",
+      durationSessions: template.duration ?? 2,
     });
   }
 
@@ -187,16 +199,20 @@ export function generateModelEvents(input: {
   if (companies.length > 0 && rand() > 0.45) {
     const asset = companies[Math.floor(rand() * companies.length)];
     const beat = rand() > 0.5;
+    const magnitude = Number(((beat ? 1 : -1) * (0.01 + rand() * 0.02)).toFixed(4));
     events.push({
       scope: "company",
       headline: `${asset.name} ${beat ? "raises" : "cuts"} its operating outlook`,
       summary: `Company-specific commentary changes the simulated earnings path for ${asset.ticker}.`,
-      magnitude: Number(((beat ? 1 : -1) * (0.01 + rand() * 0.02)).toFixed(4)),
+      magnitude,
       exposures: input.assets.map((row) => ({
         ticker: row.ticker,
         exposure: row.ticker === asset.ticker ? 1 : row.sector === asset.sector ? 0.2 : 0,
       })),
       source: "model",
+      category: beat ? "revenue guidance upgrade" : "revenue guidance downgrade",
+      sentiment: beat ? "positive" : "negative",
+      durationSessions: 2,
     });
   }
 

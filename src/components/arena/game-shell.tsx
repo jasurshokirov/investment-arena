@@ -23,7 +23,7 @@ type GameContextValue = {
   refresh: () => Promise<void>;
   advance: () => Promise<void>;
   close: () => Promise<void>;
-  trade: (input: { ticker: string; side: "buy" | "sell"; quantity?: number; notional?: number }) => Promise<void>;
+  trade: (input: { ticker: string; side: "buy" | "sell"; quantity?: number; notional?: number; clientOrderId?: string }) => Promise<void>;
 };
 
 const GameContext = createContext<GameContextValue | null>(null);
@@ -115,7 +115,7 @@ export function GameShell({ children }: { children: React.ReactNode }) {
   }, [gameId]);
 
   const trade = useCallback(
-    async (input: { ticker: string; side: "buy" | "sell"; quantity?: number; notional?: number }) => {
+    async (input: { ticker: string; side: "buy" | "sell"; quantity?: number; notional?: number; clientOrderId?: string }) => {
       setBusy(true);
       setError(null);
       try {
@@ -183,6 +183,9 @@ export function GameShell({ children }: { children: React.ReactNode }) {
                       <span className={pnlClass(game.totalReturnPct)}>{formatPct(game.totalReturnPct)}</span>
                     </div>
                   </div>
+                  <Button variant="outline" nativeButton={false} render={<Link href="/" />}>
+                    Main Menu
+                  </Button>
                   <Button variant="outline" nativeButton={false} render={<Link href="/" />}>
                     Exit desk
                   </Button>
@@ -257,7 +260,7 @@ export function GameShell({ children }: { children: React.ReactNode }) {
           <DialogHeader>
             <DialogTitle>Start a new competition?</DialogTitle>
             <DialogDescription>
-              This ends the current book and scores it against SAM Ltd. and JAS CORP. Exit desk leaves the competition open so you can come back.
+              This ends the current competition and saves the final score against SAM Ltd. and JAS CORP. Main Menu and Exit desk leave the competition open so you can return to it.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

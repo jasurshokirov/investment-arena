@@ -7,6 +7,7 @@ const orderSchema = z.object({
   side: z.enum(["buy", "sell"]),
   quantity: z.number().positive().optional(),
   notional: z.number().positive().optional(),
+  clientOrderId: z.string().min(8).max(80).optional(),
 });
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {

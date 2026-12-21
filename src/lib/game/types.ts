@@ -25,6 +25,7 @@ export type PublicPosition = {
   price: number;
   marketValue: number;
   unrealizedPnl: number;
+  returnPct: number;
   weight: number;
 };
 
@@ -49,6 +50,10 @@ export type SamAction = {
   allocationPct: number;
   positionAfterPct: number;
   summary: string;
+  thesis: string;
+  expectedCatalyst: string;
+  risk: string;
+  invalidation: string;
 };
 
 export type GameView = {
@@ -72,9 +77,13 @@ export type GameView = {
   errorMessage: string | null;
   cash: number;
   equity: number;
+  invested: number;
+  unrealizedPnl: number;
+  realizedPnl: number;
   dailyPnl: number;
   totalPnl: number;
   totalReturnPct: number;
+  holdingsCount: number;
   positions: PublicPosition[];
   prices: {
     ticker: string;
@@ -86,7 +95,17 @@ export type GameView = {
     changePct: number;
     history: { date: string; open: number; high: number; low: number; close: number }[];
   }[];
-  events: { id: string; scope: string; headline: string; summary: string; source: string }[];
+  events: {
+    id: string;
+    scope: string;
+    headline: string;
+    summary: string;
+    source: string;
+    category: string;
+    sentiment: string;
+    durationSessions: number;
+    magnitude: number;
+  }[];
   macro: Record<string, unknown>;
   fundamentals: {
     ticker: string;
@@ -105,6 +124,7 @@ export type GameView = {
     sam: ScoreView;
     jas?: ScoreView;
     winner: string;
+    analysis?: import("../engines/analysis").PostGameAnalysis;
   };
 };
 
@@ -112,7 +132,11 @@ export type RivalView = {
   name: string;
   cash: number;
   equity: number;
+  invested: number;
+  unrealizedPnl: number;
+  realizedPnl: number;
   totalReturnPct: number;
+  holdingsCount: number;
   positions: PublicPosition[];
   actions: SamAction[];
 };
@@ -122,5 +146,7 @@ export type ScoreView = {
   totalReturnPct: number;
   maxDrawdownPct: number;
   riskAdjusted: number;
+  benchmarkReturnPct: number;
+  benchmarkRelativePct: number;
   combined: number;
 };

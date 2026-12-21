@@ -84,13 +84,29 @@ export function Lobby() {
           </CardHeader>
           <CardContent className="flex flex-wrap gap-2">
             <Button nativeButton={false} render={<Link href={`/games/${active.id}`} />}>
-              Return to the desk
+              Return to Active Game
             </Button>
             <Button variant="outline" disabled={ending} onClick={() => setConfirmEnd(true)}>
               End and start new
             </Button>
           </CardContent>
         </Card>
+      ) : null}
+
+      {games.filter((game) => game.status === "completed").length > 0 ? (
+        <section className="space-y-2">
+          <h2 className="text-lg font-semibold">Completed competitions</h2>
+          {games
+            .filter((game) => game.status === "completed")
+            .map((game) => (
+              <div key={game.id} className="flex items-center justify-between rounded-lg border border-border px-3 py-2 text-sm">
+                <span>{game.name}</span>
+                <Button variant="outline" nativeButton={false} render={<Link href={`/games/${game.id}/results`} />}>
+                  View results
+                </Button>
+              </div>
+            ))}
+        </section>
       ) : null}
 
       <section className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">

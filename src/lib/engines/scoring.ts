@@ -5,6 +5,7 @@ export type ScoreBreakdown = {
   maxDrawdownPct: number;
   riskAdjusted: number;
   benchmarkReturnPct: number;
+  benchmarkRelativePct: number;
   returnScore: number;
   riskScore: number;
   drawdownScore: number;
@@ -33,7 +34,8 @@ export function sessionReturns(points: EquityPoint[]): number[] {
 
 export function sharpeLike(points: EquityPoint[]): number {
   const returns = sessionReturns(points);
-  if (returns.length < 2) return 0;
+  if (returns.length === 0) return 0;
+  if (returns.length === 1) return returns[0] * Math.sqrt(252);
   const mean = returns.reduce((sum, value) => sum + value, 0) / returns.length;
   const variance =
     returns.reduce((sum, value) => sum + (mean - value) ** 2, 0) / (returns.length - 1);
@@ -56,6 +58,7 @@ export function scorePortfolio(input: {
   const benchStart = input.benchmarkCurve[0]?.equity ?? 100;
   const benchEnd = input.benchmarkCurve.at(-1)?.equity ?? benchStart;
   const benchmarkReturnPct = benchStart > 0 ? ((benchEnd - benchStart) / benchStart) * 100 : 0;
+  const benchmarkRelativePct = totalReturnPct - benchmarkReturnPct;
   const drawdown = maxDrawdownPct(input.equityCurve);
   const riskAdjusted = sharpeLike(input.equityCurve);
 
@@ -71,6 +74,7 @@ export function scorePortfolio(input: {
     maxDrawdownPct: drawdown,
     riskAdjusted,
     benchmarkReturnPct,
+    benchmarkRelativePct,
     returnScore,
     riskScore,
     drawdownScore,

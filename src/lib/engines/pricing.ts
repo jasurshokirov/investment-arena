@@ -60,15 +60,17 @@ export function simulateSessionPrices(input: {
       throw new Error(`Missing previous close for ${asset.ticker}`);
     }
     const rand = sessionRng(input.seed, input.sessionIndex, asset.ticker);
-    const sector = (scenario.sectorBias[asset.sector] ?? 0) + gaussian(rand) * sigma * 0.35;
-    const company = gaussian(rand) * sigma * 0.45;
+    const diversified = asset.assetType === "etf";
+    const sector = (scenario.sectorBias[asset.sector] ?? 0) + gaussian(rand) * sigma * (diversified ? 0.18 : 0.35);
+    const company = gaussian(rand) * sigma * (diversified ? 0.12 : 0.45);
     let event = 0;
     for (const item of input.events) {
       const exposure = item.exposures.find((row) => row.ticker === asset.ticker)?.exposure ?? 0;
       event += exposure * item.magnitude * intensity;
     }
-    const noise = gaussian(rand) * sigma * 0.55;
-    const total = clampReturn(asset.beta * marketReturn + sector + company + event + noise);
+    const noise = gaussian(rand) * sigma * (diversified ? 0.22 : 0.55);
+    const eventScale = diversified ? 0.65 : 1;
+    const total = clampReturn(asset.beta * marketReturn + sector + company + event * eventScale + noise);
     const close = roundPrice(previousClose * (1 + total));
     const open = roundPrice(previousClose * (1 + total * 0.35 + gaussian(rand) * sigma * 0.15));
     const high = roundPrice(Math.max(open, close) * (1 + Math.abs(gaussian(rand)) * sigma * 0.25));
@@ -86,7 +88,7 @@ export function simulateSessionPrices(input: {
         market: asset.beta * marketReturn,
         sector,
         company,
-        event,
+        event: event * eventScale,
         noise,
         total,
       },

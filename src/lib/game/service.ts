@@ -6,6 +6,7 @@ import { convertPrice, loadStartingQuotes } from "../data/quotes";
 import { addTradingDays, todayUtc, tradingDaysInclusive } from "../engines/calendar";
 import { generateModelEvents, type GeneratedEvent } from "../engines/events";
 import { openingBars, simulateSessionPrices } from "../engines/pricing";
+import { analyzePlayer } from "../engines/analysis";
 import { decideJas } from "../engines/jas";
 import { decideSamDeterministic } from "../engines/sam";
 import { maxDrawdownPct, scorePortfolio } from "../engines/scoring";
@@ -65,7 +66,7 @@ export async function listGames(viewer: Viewer) {
   }>(
     `select id, name, status, scenario, current_session_index as session_index, updated_at
      from games where owner_sub = $1 and owner_stage = $2
-     order by updated_at desc limit 8`,
+     order by updated_at desc limit 20`,
     [viewer.sub, viewer.stage],
   );
 }
@@ -193,9 +194,9 @@ export async function createGame(viewer: Viewer, input: CreateGameInput): Promis
 
     for (const event of events) {
       await tx.query(
-        `insert into market_events (id, game_id, session_id, scope, headline, summary, magnitude, exposures, source)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-        [id(), gameId, sessionId, event.scope, event.headline, event.summary, event.magnitude, JSON.stringify(event.exposures), event.source],
+        `insert into market_events (id, game_id, session_id, scope, headline, summary, magnitude, exposures, source, category, sentiment, duration_sessions, impact)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+        [id(), gameId, sessionId, event.scope, event.headline, event.summary, event.magnitude, JSON.stringify(event.exposures), event.source, event.category ?? "market", event.sentiment ?? "mixed", event.durationSessions ?? 1, event.magnitude],
       );
     }
 
@@ -247,7 +248,7 @@ export async function createGame(viewer: Viewer, input: CreateGameInput): Promis
 export async function placeOrder(
   viewer: Viewer,
   gameId: string,
-  input: { ticker: string; side: "buy" | "sell"; quantity?: number; notional?: number },
+  input: { ticker: string; side: "buy" | "sell"; quantity?: number; notional?: number; clientOrderId?: string },
 ): Promise<void> {
   const game = await loadOwnedGame(viewer, gameId);
   if (game.status !== "active") throw new Error("Trading is closed for this session.");
@@ -271,6 +272,13 @@ export async function placeOrder(
   if (!quantity || !Number.isFinite(quantity) || quantity <= 0) throw new Error("Enter a quantity or cash amount.");
 
   const portfolio = await portfolioByParticipant(gameId, "player");
+  if (input.clientOrderId) {
+    const duplicate = await sql<{ id: string }>(
+      `select id from orders where portfolio_id = $1 and client_order_id = $2 limit 1`,
+      [portfolio.id, input.clientOrderId],
+    );
+    if (duplicate[0]) return;
+  }
   await executePortfolioOrder({
     game,
     sessionId: session.id,
@@ -278,6 +286,7 @@ export async function placeOrder(
     ticker,
     side: input.side,
     quantity,
+    clientOrderId: input.clientOrderId,
   });
   await refreshEquity(gameId, session.id);
 }
@@ -307,7 +316,12 @@ export async function advanceGame(viewer: Viewer, gameId: string): Promise<GameV
     return getGameView(viewer, gameId);
   }
 
-  await sql(`update games set status = 'advancing', error_message = null, updated_at = now() where id = $1`, [gameId]);
+  const locked = await sql<{ id: string }>(
+    `update games set status = 'advancing', error_message = null, updated_at = now()
+     where id = $1 and status = 'active' returning id`,
+    [gameId],
+  );
+  if (!locked[0]) return getGameView(viewer, gameId);
 
   try {
     const previous = await currentSession(gameId);
@@ -359,7 +373,13 @@ export async function advanceGame(viewer: Viewer, gameId: string): Promise<GameV
         events,
       });
       if (brief) {
-        events = brief.events.map((event) => ({ ...event, source: "ai" as const }));
+        events = brief.events.map((event) => ({
+          ...event,
+          source: "ai" as const,
+          category: event.category ?? "market",
+          sentiment: event.sentiment ?? (event.magnitude >= 0 ? "positive" : "negative"),
+          durationSessions: event.durationSessions ?? 2,
+        }));
         marketBias = brief.marketBias;
         macroSummary = brief.macroSummary;
         aiMode = brief.model;
@@ -374,7 +394,7 @@ export async function advanceGame(viewer: Viewer, gameId: string): Promise<GameV
       eventIntensity: game.event_intensity as "low" | "medium" | "high",
       assets: universe,
       previousCloses,
-      events: events.map((event) => ({ magnitude: event.magnitude, exposures: event.exposures })),
+      events: await pricingEvents(gameId, nextIndex, events),
       marketBiasOverride: marketBias,
     });
 
@@ -435,8 +455,8 @@ export async function advanceGame(viewer: Viewer, gameId: string): Promise<GameV
 
       for (const event of events) {
         await tx.query(
-          `insert into market_events (id, game_id, session_id, scope, headline, summary, magnitude, exposures, source)
-           values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+          `insert into market_events (id, game_id, session_id, scope, headline, summary, magnitude, exposures, source, category, sentiment, duration_sessions, impact)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
           [
             id(),
             gameId,
@@ -447,6 +467,10 @@ export async function advanceGame(viewer: Viewer, gameId: string): Promise<GameV
             event.magnitude,
             JSON.stringify(event.exposures),
             event.source,
+            event.category ?? "market",
+            event.sentiment ?? "mixed",
+            event.durationSessions ?? 1,
+            event.magnitude,
           ],
         );
       }
@@ -573,8 +597,18 @@ export async function getGameView(viewer: Viewer, gameId: string): Promise<GameV
   const samBook = await loadBook(sam.id, priceMap, n(game.starting_capital));
   const jasBook = jas ? await loadBook(jas.id, priceMap, n(game.starting_capital)) : null;
 
-  const events = await sql<{ id: string; scope: string; headline: string; summary: string; source: string }>(
-    `select id, scope, headline, summary, source from market_events where session_id = $1`,
+  const events = await sql<{
+    id: string;
+    scope: string;
+    headline: string;
+    summary: string;
+    source: string;
+    category: string | null;
+    sentiment: string | null;
+    duration_sessions: number | null;
+    magnitude: string;
+  }>(
+    `select id, scope, headline, summary, source, category, sentiment, duration_sessions, magnitude from market_events where session_id = $1`,
     [session.id],
   );
   const macroRows = await sql<{ payload: Record<string, unknown> | string }>(
@@ -692,9 +726,13 @@ export async function getGameView(viewer: Viewer, gameId: string): Promise<GameV
     errorMessage: game.error_message,
     cash: playerBook.cash,
     equity: playerBook.equity,
+    invested: playerBook.invested,
+    unrealizedPnl: playerBook.unrealizedPnl,
+    realizedPnl: playerBook.realizedPnl,
     dailyPnl: playerBook.equity - previousEquity,
     totalPnl: playerBook.equity - n(game.starting_capital),
     totalReturnPct: ((playerBook.equity - n(game.starting_capital)) / n(game.starting_capital)) * 100,
+    holdingsCount: playerBook.positions.length,
     positions: playerBook.positions,
     prices: assets
       .filter((asset) => priceMap[asset.ticker] != null)
@@ -720,7 +758,17 @@ export async function getGameView(viewer: Viewer, gameId: string): Promise<GameV
             })),
         };
       }),
-    events,
+    events: events.map((event) => ({
+      id: event.id,
+      scope: event.scope,
+      headline: event.headline,
+      summary: event.summary,
+      source: event.source,
+      category: event.category ?? "market",
+      sentiment: event.sentiment ?? "mixed",
+      durationSessions: event.duration_sessions ?? 1,
+      magnitude: n(event.magnitude),
+    })),
     macro,
     fundamentals: fundamentals.map((row) => ({
       ticker: row.ticker,
@@ -743,22 +791,8 @@ export async function getGameView(viewer: Viewer, gameId: string): Promise<GameV
       participant: order.participant,
     })),
     equityCurve: [...curveMap.values()],
-    sam: {
-      name: "SAM Ltd.",
-      cash: samBook.cash,
-      equity: samBook.equity,
-      totalReturnPct: ((samBook.equity - n(game.starting_capital)) / n(game.starting_capital)) * 100,
-      positions: samBook.positions,
-      actions: samActions,
-    },
-    jas: {
-      name: "JAS CORP",
-      cash: jasBook?.cash ?? n(game.starting_capital),
-      equity: jasBook?.equity ?? n(game.starting_capital),
-      totalReturnPct: jasBook ? ((jasBook.equity - n(game.starting_capital)) / n(game.starting_capital)) * 100 : 0,
-      positions: jasBook?.positions ?? [],
-      actions: jasActions,
-    },
+    sam: rivalView("SAM Ltd.", samBook, n(game.starting_capital), samActions),
+    jas: rivalView("JAS CORP", jasBook, n(game.starting_capital), jasActions),
     results,
   };
 }
@@ -797,8 +831,11 @@ async function generateAiBrief(input: {
   try {
     const parsed = marketBriefSchema.parse(extractJson(result.content));
     const allowed = new Set(input.assets.map((asset) => asset.ticker));
-    parsed.events = parsed.events.map((event) => ({
+        parsed.events = parsed.events.map((event) => ({
       ...event,
+      category: event.category ?? "market",
+      sentiment: event.sentiment ?? (event.magnitude >= 0 ? "positive" : "negative"),
+      durationSessions: event.durationSessions ?? 2,
       exposures: event.exposures.filter((row) => allowed.has(row.ticker)),
     }));
     return { ...parsed, model: result.model };
@@ -1011,6 +1048,7 @@ async function executePortfolioOrder(input: {
   ticker: string;
   side: "buy" | "sell";
   quantity: number;
+  clientOrderId?: string;
 }): Promise<string> {
   const priceRow = await sql<{ close: string }>(
     `select close from market_prices where session_id = $1 and ticker = $2`,
@@ -1054,13 +1092,13 @@ async function executePortfolioOrder(input: {
     const orderId = id();
     const executionId = id();
     await tx.query(
-      `insert into orders (id, game_id, portfolio_id, session_id, ticker, side, order_type, quantity, status)
-       values ($1,$2,$3,$4,$5,$6,'market',$7,'filled')`,
-      [orderId, input.game.id, input.portfolioId, input.sessionId, input.ticker, input.side, fill.quantity],
+      `insert into orders (id, game_id, portfolio_id, session_id, ticker, side, order_type, quantity, status, client_order_id)
+       values ($1,$2,$3,$4,$5,$6,'market',$7,'filled',$8)`,
+      [orderId, input.game.id, input.portfolioId, input.sessionId, input.ticker, input.side, fill.quantity, input.clientOrderId ?? null],
     );
     await tx.query(
-      `insert into executions (id, order_id, game_id, portfolio_id, session_id, ticker, side, quantity, price, slippage, fees, cash_delta, realized_pnl)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+      `insert into executions (id, order_id, game_id, portfolio_id, session_id, ticker, side, quantity, price, slippage, fees, cash_delta, realized_pnl, cash_before, cash_after)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
       [
         executionId,
         orderId,
@@ -1075,6 +1113,8 @@ async function executePortfolioOrder(input: {
         fill.fees,
         fill.cashDelta,
         fill.realizedPnl,
+        cashRow.rows[0].amount,
+        fill.cashAfter,
       ],
     );
     await tx.query(
@@ -1180,6 +1220,7 @@ async function loadBook(portfolioId: string, prices: Record<string, number>, sta
     const price = prices[position.ticker] ?? 0;
     const quantity = n(position.quantity);
     const marketValue = quantity * price;
+    const cost = quantity * n(position.average_cost);
     return {
       ticker: position.ticker,
       name: position.name,
@@ -1187,13 +1228,22 @@ async function loadBook(portfolioId: string, prices: Record<string, number>, sta
       averageCost: n(position.average_cost),
       price,
       marketValue,
-      unrealizedPnl: marketValue - quantity * n(position.average_cost),
+      unrealizedPnl: marketValue - cost,
+      returnPct: cost > 0 ? ((marketValue - cost) / cost) * 100 : 0,
       weight: equity > 0 ? marketValue / equity : 0,
     };
   });
   void startingCapital;
   void cashRow;
-  return { cash, equity, positions: publicPositions, reconstructed };
+  return {
+    cash,
+    equity,
+    invested: n(marked.marketValue),
+    unrealizedPnl: n(marked.unrealizedPnl),
+    realizedPnl: n(reconstructed.realizedPnl),
+    positions: publicPositions,
+    reconstructed,
+  };
 }
 
 async function refreshEquity(gameId: string, sessionId: string): Promise<void> {
@@ -1254,6 +1304,17 @@ async function finishGame(gameId: string): Promise<void> {
   const session = await currentSession(gameId);
   await refreshEquity(gameId, session.id);
   await ensureRival(gameId, "jas", "JAS CORP");
+  const priceRows = await sql<{ ticker: string; close: string; previous_close: string }>(
+    `select ticker, close, previous_close from market_prices where session_id = $1`,
+    [session.id],
+  );
+  const priceMap = Object.fromEntries(priceRows.map((row) => [row.ticker, n(row.close)]));
+  const playerPortfolio = await portfolioByParticipant(gameId, "player");
+  const playerBook = await loadBook(playerPortfolio.id, priceMap, n(game.starting_capital));
+  const playerTrades = await sql<{ ticker: string; side: string; quantity: string; price: string; realized_pnl: string }>(
+    `select ticker, side, quantity, price, realized_pnl from executions where portfolio_id = $1`,
+    [playerPortfolio.id],
+  );
   const player = await portfolioByParticipant(gameId, "player");
   const sam = await portfolioByParticipant(gameId, "sam");
   const jas = await portfolioByParticipant(gameId, "jas");
@@ -1300,6 +1361,21 @@ async function finishGame(gameId: string): Promise<void> {
     sam: scoreView(samCurve, samScore, n(game.starting_capital)),
     jas: scoreView(jasCurve, jasScore, n(game.starting_capital)),
     winner: ranked[0].score === ranked[1].score ? "Tie" : ranked[0].name,
+    analysis: analyzePlayer({
+      trades: playerTrades.map((trade) => ({
+        ticker: trade.ticker,
+        side: trade.side,
+        quantity: n(trade.quantity),
+        price: n(trade.price),
+        realizedPnl: n(trade.realized_pnl),
+      })),
+      holdings: playerBook.positions,
+      cashWeight: playerBook.equity > 0 ? playerBook.cash / playerBook.equity : 1,
+      sessionReturns: priceRows.map((row) => ({
+        ticker: row.ticker,
+        changePct: n(row.previous_close) > 0 ? (n(row.close) / n(row.previous_close) - 1) * 100 : 0,
+      })),
+    }),
   };
   await sql(
     `insert into game_results (game_id, payload) values ($1,$2)
@@ -1312,7 +1388,14 @@ async function finishGame(gameId: string): Promise<void> {
 
 function scoreView(
   curve: { equity: string }[],
-  score: { totalReturnPct: number; maxDrawdownPct: number; riskAdjusted: number; combined: number },
+  score: {
+    totalReturnPct: number;
+    maxDrawdownPct: number;
+    riskAdjusted: number;
+    benchmarkReturnPct: number;
+    benchmarkRelativePct: number;
+    combined: number;
+  },
   startingCapital: number,
 ) {
   return {
@@ -1320,6 +1403,8 @@ function scoreView(
     totalReturnPct: score.totalReturnPct,
     maxDrawdownPct: score.maxDrawdownPct,
     riskAdjusted: score.riskAdjusted,
+    benchmarkReturnPct: score.benchmarkReturnPct,
+    benchmarkRelativePct: score.benchmarkRelativePct,
     combined: score.combined,
   };
 }
@@ -1439,6 +1524,10 @@ async function rivalActions(
         allocationPct: order.allocationPct,
         positionAfterPct: position ? position.weight * 100 : 0,
         summary: decision.summary,
+        thesis: decision.thesis,
+        expectedCatalyst: decision.expectedCatalyst,
+        risk: decision.risks?.[0] ?? "The cited catalyst may not persist.",
+        invalidation: decision.invalidation,
       });
     }
     if (filled === 0) {
@@ -1450,6 +1539,10 @@ async function rivalActions(
         allocationPct: 0,
         positionAfterPct: 0,
         summary: decision.summary,
+        thesis: decision.thesis,
+        expectedCatalyst: decision.expectedCatalyst,
+        risk: decision.risks?.[0] ?? "The cited catalyst may not persist.",
+        invalidation: decision.invalidation,
       });
     }
   }
@@ -1459,6 +1552,62 @@ async function rivalActions(
 async function isUniverseTicker(gameId: string, ticker: string): Promise<boolean> {
   const rows = await sql(`select 1 from company_fundamentals where game_id = $1 and ticker = $2 limit 1`, [gameId, ticker]);
   return rows.length > 0;
+}
+
+function rivalView(
+  name: string,
+  book: Awaited<ReturnType<typeof loadBook>> | null,
+  startingCapital: number,
+  actions: SamAction[],
+): GameView["sam"] {
+  if (!book) {
+    return {
+      name,
+      cash: startingCapital,
+      equity: startingCapital,
+      invested: 0,
+      unrealizedPnl: 0,
+      realizedPnl: 0,
+      totalReturnPct: 0,
+      holdingsCount: 0,
+      positions: [],
+      actions,
+    };
+  }
+  return {
+    name,
+    cash: book.cash,
+    equity: book.equity,
+    invested: book.invested,
+    unrealizedPnl: book.unrealizedPnl,
+    realizedPnl: book.realizedPnl,
+    totalReturnPct: ((book.equity - startingCapital) / startingCapital) * 100,
+    holdingsCount: book.positions.length,
+    positions: book.positions,
+    actions,
+  };
+}
+
+async function pricingEvents(gameId: string, sessionIndex: number, current: GeneratedEvent[]) {
+  const prior = await sql<{
+    magnitude: string;
+    exposures: { ticker: string; exposure: number }[] | string;
+    duration_sessions: number | null;
+    session_index: number;
+  }>(
+    `select e.magnitude, e.exposures, e.duration_sessions, s.session_index
+     from market_events e join market_sessions s on s.id = e.session_id
+     where e.game_id = $1 and s.session_index < $2`,
+    [gameId, sessionIndex],
+  );
+  const carried = prior.flatMap((event) => {
+    const age = sessionIndex - event.session_index;
+    const duration = event.duration_sessions ?? 1;
+    if (age <= 0 || age >= duration) return [];
+    const exposures = typeof event.exposures === "string" ? JSON.parse(event.exposures) : event.exposures;
+    return [{ magnitude: n(event.magnitude) * 0.5 ** age, exposures }];
+  });
+  return [...current.map((event) => ({ magnitude: event.magnitude, exposures: event.exposures })), ...carried];
 }
 
 export function defaultWindow(): { startDate: string; endDate: string } {

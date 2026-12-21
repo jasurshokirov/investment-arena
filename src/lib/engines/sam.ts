@@ -23,9 +23,19 @@ export function decideSamDeterministic(context: SamContext): SamDecision {
     const growth = Math.max(-1, Math.min(1, row.revenueGrowth * 2));
     const quality = Math.max(-1, Math.min(1, row.operatingMargin * 2));
     const revision = row.analystRevision;
+    const momentum = Math.max(-1, Math.min(1, (context.returns[row.ticker] ?? 0) * 8));
     const held = context.positions.find((position) => position.ticker === row.ticker);
     const stretch = held && held.unrealizedPct > 18 ? -0.25 : 0;
-    const score = valuation * 0.3 + growth * 0.3 + quality * 0.2 + eventTilt * 0.45 + revision * 0.2 + stretch;
+    const deteriorating = row.analystRevision < -0.04 && row.operatingMargin < 0.1 ? -0.3 : 0;
+    const score =
+      valuation * 0.24 +
+      growth * 0.24 +
+      quality * 0.16 +
+      momentum * 0.12 +
+      eventTilt * 0.28 +
+      revision * 0.16 +
+      stretch +
+      deteriorating;
     return { ticker: row.ticker, score, held, eventTilt };
   });
 

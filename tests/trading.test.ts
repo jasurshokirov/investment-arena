@@ -208,5 +208,12 @@ describe("pricing and scoring", () => {
       benchmarkCurve: [{ equity: 100 }, { equity: 101 }, { equity: 100.5 }, { equity: 103 }],
     });
     expect(again.combined).toBe(score.combined);
+    expect(score.benchmarkRelativePct).toBeCloseTo(5, 6);
+    const short = scorePortfolio({
+      startingCapital: 100000,
+      equityCurve: [{ equity: 100000 }, { equity: 101000 }],
+      benchmarkCurve: [{ equity: 100 }, { equity: 100.5 }],
+    });
+    expect(short.riskAdjusted).not.toBe(0);
   });
 });
