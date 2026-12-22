@@ -149,7 +149,7 @@ export async function createGame(viewer: Viewer, input: CreateGameInput): Promis
         bundle.source,
         bundle.asOf,
         bundle.note,
-        aiConfigured() ? "openrouter-or-local" : "deterministic",
+        aiConfigured() ? "openrouter-or-local" : "deterministic-fallback",
       ],
     );
 
@@ -270,6 +270,7 @@ export async function placeOrder(
     quantity = input.notional / marketPrice;
   }
   if (!quantity || !Number.isFinite(quantity) || quantity <= 0) throw new Error("Enter a quantity or cash amount.");
+  if (!input.clientOrderId) throw new Error("This order is missing a client order id.");
 
   const portfolio = await portfolioByParticipant(gameId, "player");
   await executePortfolioOrder({
@@ -284,11 +285,14 @@ export async function placeOrder(
   await refreshEquity(gameId, session.id);
 }
 
-export async function advanceGame(viewer: Viewer, gameId: string): Promise<GameView> {
+export async function advanceGame(viewer: Viewer, gameId: string, fromSessionIndex?: number): Promise<GameView> {
   const game = await loadOwnedGame(viewer, gameId);
   if (game.status === "completed") return getGameView(viewer, gameId);
   if (game.status === "advancing") return getGameView(viewer, gameId);
   if (game.status !== "active") throw new Error("This competition cannot advance.");
+  if (fromSessionIndex != null && fromSessionIndex !== game.current_session_index) {
+    return getGameView(viewer, gameId);
+  }
 
   const days = tradingDaysInclusive(isoDate(game.start_date), isoDate(game.end_date));
   const nextIndex = game.current_session_index + 1;
@@ -311,10 +315,22 @@ export async function advanceGame(viewer: Viewer, gameId: string): Promise<GameV
 
   const locked = await sql<{ id: string }>(
     `update games set status = 'advancing', error_message = null, updated_at = now()
-     where id = $1 and status = 'active' returning id`,
-    [gameId],
+     where id = $1 and status = 'active' and current_session_index = $2 returning id`,
+    [gameId, game.current_session_index],
   );
   if (!locked[0]) return getGameView(viewer, gameId);
+
+  const claimed = await sql<{ game_id: string }>(
+    `insert into advance_locks (game_id, from_session_index)
+     values ($1, $2)
+     on conflict do nothing
+     returning game_id`,
+    [gameId, game.current_session_index],
+  );
+  if (!claimed[0]) {
+    await sql(`update games set status = 'active', updated_at = now() where id = $1 and status = 'advancing'`, [gameId]);
+    return getGameView(viewer, gameId);
+  }
 
   try {
     const previous = await currentSession(gameId);
@@ -513,6 +529,10 @@ export async function advanceGame(viewer: Viewer, gameId: string): Promise<GameV
     void tradable;
   } catch (error) {
     const message = error instanceof Error ? error.message : "Session preparation failed.";
+    await sql(`delete from advance_locks where game_id = $1 and from_session_index = $2`, [
+      gameId,
+      game.current_session_index,
+    ]);
     await sql(`update games set status = 'active', error_message = $2, updated_at = now() where id = $1`, [
       gameId,
       message,
@@ -546,6 +566,14 @@ export async function getDecision(viewer: Viewer, gameId: string, decisionId: st
     risks: decision.risks,
     invalidation: decision.invalidation,
     summary: decision.summary,
+    marketConditions: decision.marketConditions ?? null,
+    bullCase: decision.bullCase ?? [],
+    bearCase: decision.bearCase ?? [],
+    portfolioImplications: decision.portfolioImplications ?? null,
+    recommendedAction: decision.recommendedAction ?? null,
+    source: rows[0].model.includes("fallback") || rows[0].model.startsWith("deterministic")
+      ? "deterministic-fallback"
+      : "model",
   };
 }
 
@@ -942,6 +970,10 @@ async function runClaimedRivalTurn(
     gameId,
   ]);
 
+  const priorDecisions = await sql<{ session_id: string; thesis: string; decision: SamDecision | string }>(
+    `select session_id, thesis, decision from ai_decisions where portfolio_id = $1 order by created_at`,
+    [portfolio.id],
+  );
   const context = {
     cash: book.cash,
     equity: book.equity,
@@ -976,14 +1008,18 @@ async function runClaimedRivalTurn(
     maxPositionPct: n(game.max_position_pct),
     scenario: game.scenario,
     volatility: game.volatility,
+    priorDecisions: priorDecisions.map((row) => ({
+      thesis: row.thesis,
+      orders: (typeof row.decision === "string" ? JSON.parse(row.decision) : row.decision).orders ?? [],
+    })),
   };
 
   let decision = participant === "jas" ? decideJas(context) : decideSamDeterministic(context);
   let model = participant === "jas" ? "deterministic-jas" : "deterministic-sam";
   const ai = await completeJson(
     participant === "jas"
-      ? "You are JAS CORP, a stricter investment firm than a typical momentum desk. Use only public session information. Weigh signed event impact, sector-relative valuation, cash generation, leverage, concentration, and cash. Do not invent prices. Do not copy another portfolio. Return JSON only."
-      : "You are SAM Ltd., a disciplined institutional investor. You see only public session information. Do not invent prices. Return JSON only.",
+      ?       "You are JAS CORP, a stricter investment firm than a typical momentum desk. Use only public session information available now. Weigh signed event impact, sector-relative valuation, cash generation, leverage, concentration, cash, and your previous decisions. Distinguish a good company from a good price. Do not invent prices, news, or future returns. Do not copy another portfolio. Return JSON only."
+      : "You are SAM Ltd., a disciplined institutional investor. Use only public session information available now. Know the current portfolio before adding risk. Distinguish a good company from a good price, and positive news from an attractive entry. Do not invent prices, news, or future returns. Do not chase a name only because it just rose. Return JSON only.",
     JSON.stringify({
       cash: context.cash,
       equity: context.equity,
@@ -991,6 +1027,7 @@ async function runClaimedRivalTurn(
       fundamentals: context.fundamentals,
       events: context.events,
       prices: context.prices,
+      priorDecisions: context.priorDecisions,
       rules: {
         maxPositionPct: participant === "jas" ? Math.min(context.maxPositionPct, 16) : context.maxPositionPct,
         maxSectorPct: participant === "jas" ? 38 : 60,
@@ -1007,8 +1044,10 @@ async function runClaimedRivalTurn(
       decision = samDecisionSchema.parse(extractJson(ai.content));
       model = ai.model;
     } catch {
-      model = participant === "jas" ? "deterministic-jas" : "deterministic-sam";
+      model = participant === "jas" ? "deterministic-jas-fallback" : "deterministic-sam-fallback";
     }
+  } else {
+    model = participant === "jas" ? "deterministic-jas-fallback" : "deterministic-sam-fallback";
   }
 
   const executed: string[] = [];
@@ -1135,9 +1174,9 @@ async function executePortfolioOrder(input: {
     });
 
     if (input.side === "buy") {
-      const equityBefore = await estimateEquity(tx, input.portfolioId, input.sessionId, cashRow.rows[0].amount);
+      const equityAfter = await estimateEquity(tx, input.portfolioId, input.sessionId, fill.cashAfter, input.ticker, n(fill.positionQuantity));
       const positionValue = n(fill.positionQuantity) * n(priceRow[0].close);
-      if (equityBefore > 0 && positionValue / equityBefore > n(input.game.max_position_pct) / 100 + 1e-9) {
+      if (equityAfter > 0 && positionValue / equityAfter > n(input.game.max_position_pct) / 100 + 1e-9) {
         throw new TradeError(`Position would exceed the ${input.game.max_position_pct}% limit.`);
       }
     }
@@ -1223,18 +1262,30 @@ async function estimateEquity(
   portfolioId: string,
   sessionId: string,
   cashAfter: string,
+  ticker: string,
+  nextQuantity: number,
 ): Promise<number> {
   const positions = await tx.query<{ ticker: string; quantity: string }>(
     `select ticker, quantity from positions where portfolio_id = $1`,
     [portfolioId],
   );
   let equity = n(cashAfter);
+  let sawTicker = false;
   for (const position of positions.rows) {
     const price = await tx.query<{ close: string }>(
       `select close from market_prices where session_id = $1 and ticker = $2`,
       [sessionId, position.ticker],
     );
-    equity += n(position.quantity) * n(price.rows[0]?.close ?? 0);
+    const quantity = position.ticker === ticker ? nextQuantity : n(position.quantity);
+    if (position.ticker === ticker) sawTicker = true;
+    equity += quantity * n(price.rows[0]?.close ?? 0);
+  }
+  if (!sawTicker) {
+    const price = await tx.query<{ close: string }>(
+      `select close from market_prices where session_id = $1 and ticker = $2`,
+      [sessionId, ticker],
+    );
+    equity += nextQuantity * n(price.rows[0]?.close ?? 0);
   }
   return equity;
 }

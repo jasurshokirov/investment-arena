@@ -42,6 +42,11 @@ export const samDecisionSchema = z.object({
   invalidation: z.string().min(4).max(300),
   confidence: z.number().min(0).max(1),
   summary: z.string().min(8).max(400),
+  marketConditions: z.string().min(8).max(400).optional(),
+  bullCase: z.array(z.string().min(3).max(240)).max(4).optional(),
+  bearCase: z.array(z.string().min(3).max(240)).max(4).optional(),
+  portfolioImplications: z.string().min(8).max(400).optional(),
+  recommendedAction: z.string().min(4).max(240).optional(),
 });
 
 export type MarketBrief = z.infer<typeof marketBriefSchema>;

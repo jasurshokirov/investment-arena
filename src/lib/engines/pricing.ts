@@ -60,8 +60,10 @@ export function simulateSessionPrices(input: {
       throw new Error(`Missing previous close for ${asset.ticker}`);
     }
     const rand = sessionRng(input.seed, input.sessionIndex, asset.ticker);
+    const sectorRand = sessionRng(input.seed, input.sessionIndex, `sector:${asset.sector}`);
     const diversified = asset.assetType === "etf";
-    const sector = (scenario.sectorBias[asset.sector] ?? 0) + gaussian(rand) * sigma * (diversified ? 0.18 : 0.35);
+    const sectorCommon = gaussian(sectorRand) * sigma * (diversified ? 0.22 : 0.42);
+    const sector = (scenario.sectorBias[asset.sector] ?? 0) + sectorCommon + gaussian(rand) * sigma * (diversified ? 0.08 : 0.16);
     const company = gaussian(rand) * sigma * (diversified ? 0.12 : 0.45);
     let event = 0;
     for (const item of input.events) {

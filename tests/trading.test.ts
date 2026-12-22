@@ -192,6 +192,35 @@ describe("pricing and scoring", () => {
       ],
     });
     expect(again.bars[0].close).toBe(result.bars[0].close);
+    const semis = ASSETS.filter((asset) => asset.sector === "Semiconductors").slice(0, 6);
+    const closes = Object.fromEntries(semis.map((asset) => [asset.ticker, 100]));
+    const paths = Array.from({ length: 40 }, (_, index) =>
+      simulateSessionPrices({
+        seed: `sector-${index}`,
+        sessionIndex: 1,
+        scenarioId: "ai-boom",
+        volatility: "high",
+        eventIntensity: "high",
+        assets: semis,
+        previousCloses: closes,
+        events: [],
+      }),
+    );
+    const series = (ticker: string) => paths.map((path) => path.bars.find((bar) => bar.ticker === ticker)!.close / 100 - 1);
+    const nvda = series("NVDA");
+    const amd = series("AMD");
+    const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
+    const nvdaMean = mean(nvda);
+    const amdMean = mean(amd);
+    let cov = 0;
+    let nvdaVar = 0;
+    let amdVar = 0;
+    for (let i = 0; i < nvda.length; i += 1) {
+      cov += (nvda[i] - nvdaMean) * (amd[i] - amdMean);
+      nvdaVar += (nvda[i] - nvdaMean) ** 2;
+      amdVar += (amd[i] - amdMean) ** 2;
+    }
+    expect(cov / Math.sqrt(nvdaVar * amdVar)).toBeGreaterThan(0.35);
   });
 
   it("recomputes the combined score from stored equity curves", () => {
@@ -218,5 +247,13 @@ describe("pricing and scoring", () => {
     expect(short.riskAdjusted).toBe(0);
     expect(short.singleSessionFallback).not.toBe(0);
     expect(short.riskScore).toBe(50);
+    const losing = scorePortfolio({
+      startingCapital: 100000,
+      equityCurve: [{ equity: 100000 }, { equity: 98000 }, { equity: 95000 }],
+      benchmarkCurve: [{ equity: 100 }, { equity: 99 }, { equity: 97 }],
+    });
+    expect(losing.riskMethod).toBe("volatility");
+    expect(losing.riskScore).toBeGreaterThan(0);
+    expect(losing.riskScore).toBeLessThan(50);
   });
 });

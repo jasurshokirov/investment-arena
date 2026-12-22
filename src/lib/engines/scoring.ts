@@ -80,7 +80,9 @@ export function scorePortfolio(input: {
   const riskAdjusted = risk.value;
 
   const returnScore = clampScore(50 + totalReturnPct * 2.5);
-  const riskScore = risk.method === "volatility" ? clampScore(50 + riskAdjusted * 12) : 50;
+  // Keep the 20% risk weight, but map the Sharpe-like ratio through a bounded curve
+  // so a short losing path cannot collapse the whole risk component to zero.
+  const riskScore = risk.method === "volatility" ? clampScore(50 + 50 * Math.tanh(riskAdjusted / 3)) : 50;
   const drawdownScore = clampScore(100 - drawdown * 4);
   const benchmarkScore = clampScore(50 + (totalReturnPct - benchmarkReturnPct) * 2.5);
   const combined =

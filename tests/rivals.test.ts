@@ -52,6 +52,7 @@ describe("rival decisions", () => {
     });
     const nvdaBuy = decision.orders.find((order) => order.ticker === "NVDA" && order.side === "buy");
     expect(nvdaBuy).toBeUndefined();
+    expect(decision.thesis.includes("NVDA") || decision.summary.includes("held")).toBe(true);
   });
 
   it("keeps JAS CORP inside its name and cash limits on a negative tape", () => {

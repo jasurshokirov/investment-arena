@@ -74,12 +74,15 @@ export function decideSamDeterministic(context: SamContext): SamDecision {
     }
   }
 
+  const chosen = orders.slice(0, 4);
+  const traded = chosen.map((order) => `${order.side} ${order.ticker}`).join(", ");
   const lead = scores[0];
+  const held = context.positions.map((position) => position.ticker).join(", ") || "cash";
   return {
-    orders: orders.slice(0, 4),
-    thesis: lead
-      ? `SAM is emphasizing ${lead.ticker} where valuation, growth, and the current event tape line up, while keeping cash available if the opportunity set is thin.`
-      : "SAM is holding cash because no name currently clears its research screen.",
+    orders: chosen,
+    thesis: chosen.length
+      ? `SAM is acting on ${traded} after ranking valuation, growth, quality, and the signed event tape. Current holdings: ${held}.`
+      : `SAM is holding ${held} because no new order cleared its research and risk screen.`,
     evidence: [
       "Public session news and company developments only",
       "Current portfolio weights and cash",
@@ -90,8 +93,13 @@ export function decideSamDeterministic(context: SamContext): SamDecision {
     invalidation: "A sharp deterioration in margins or a reversal of the cited catalyst.",
     confidence: lead ? Math.max(0.35, Math.min(0.78, 0.5 + lead.score / 3)) : 0.4,
     summary:
-      orders.length === 0
+      chosen.length === 0
         ? "SAM held cash and existing positions. No order cleared the research and risk screen."
-        : `SAM submitted ${orders.length} market order${orders.length === 1 ? "" : "s"} after reviewing the shared session information.`,
+        : `SAM submitted ${chosen.length} market order${chosen.length === 1 ? "" : "s"}: ${traded}.`,
+    marketConditions: "SAM used only the current session prices, news, and simulated fundamentals.",
+    bullCase: lead ? [`${lead.ticker} currently ranks highest on the public research screen.`] : ["No name currently clears the buy screen."],
+    bearCase: ["A negative event or valuation compression can reverse the current ranking."],
+    portfolioImplications: `Cash is ${(cashWeight * 100).toFixed(1)}% of equity before these orders.`,
+    recommendedAction: chosen.length ? traded : "hold",
   };
 }

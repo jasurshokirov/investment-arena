@@ -8,7 +8,9 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   if (identity instanceof Response) return identity;
   const { id } = await context.params;
   try {
-    const game = await advanceGame(identity, id);
+    const body = (await request.json().catch(() => ({}))) as { fromSessionIndex?: unknown };
+    const fromSessionIndex = typeof body.fromSessionIndex === "number" ? body.fromSessionIndex : undefined;
+    const game = await advanceGame(identity, id, fromSessionIndex);
     return json({ game });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Could not prepare the next session.";

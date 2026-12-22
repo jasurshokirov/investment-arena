@@ -88,7 +88,11 @@ export function GameShell({ children }: { children: React.ReactNode }) {
     setBusy(true);
     setError(null);
     try {
-      const response = await fetch(`/api/games/${gameId}/advance`, { method: "POST" });
+      const response = await fetch(`/api/games/${gameId}/advance`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ fromSessionIndex: game?.sessionIndex }),
+      });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || "Could not prepare the next session.");
       setGame(payload.game);
@@ -98,7 +102,7 @@ export function GameShell({ children }: { children: React.ReactNode }) {
     } finally {
       setBusy(false);
     }
-  }, [gameId, router]);
+  }, [game, gameId, router]);
 
   const close = useCallback(async () => {
     setBusy(true);

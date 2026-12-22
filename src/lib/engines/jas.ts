@@ -108,11 +108,13 @@ export function decideJas(context: JasContext): SamDecision {
   const lead = scored[0];
   const buys = orders.filter((order) => order.side === "buy");
   const sells = orders.filter((order) => order.side === "sell");
+  const traded = orders.map((order) => `${order.side} ${order.ticker}`).join(", ");
+  const held = context.positions.map((position) => position.ticker).join(", ") || "cash";
   return {
     orders,
-    thesis: lead
-      ? `JAS CORP is ranking ${lead.ticker} against sector valuation, cash generation, leverage, and the signed impact of today's events, then sizing the book so no name or sector dominates.`
-      : "JAS CORP is holding cash because no name clears its valuation, quality, and event screen.",
+    thesis: orders.length
+      ? `JAS CORP is acting on ${traded} after ranking sector valuation, cash generation, leverage, and signed event impact. Current holdings: ${held}.`
+      : `JAS CORP is holding ${held} because no name clears its valuation, quality, event, and concentration screen.`,
     evidence: [
       "Signed event impact, not headline count alone",
       "Sector-relative valuation and balance-sheet quality",
@@ -125,7 +127,12 @@ export function decideJas(context: JasContext): SamDecision {
     summary:
       orders.length === 0
         ? "JAS CORP held cash and existing positions. No order cleared the valuation, event, and risk screen."
-        : `JAS CORP submitted ${buys.length} buy and ${sells.length} sell order${orders.length === 1 ? "" : "s"} after a sector-aware review of the shared session information.`,
+        : `JAS CORP submitted ${buys.length} buy and ${sells.length} sell order${orders.length === 1 ? "" : "s"}: ${traded}.`,
+    marketConditions: "JAS CORP used only the current session prices, news, and simulated fundamentals.",
+    bullCase: lead ? [`${lead.ticker} currently ranks highest on the stricter JAS screen.`] : ["No name currently clears the buy screen."],
+    bearCase: ["Sector crowding or a false event signal can invalidate a new semiconductor add."],
+    portfolioImplications: `Cash floor is ${(cashFloor * 100).toFixed(0)}% and no name may exceed ${(nameCap * 100).toFixed(0)}%.`,
+    recommendedAction: orders.length ? traded : "hold",
   };
 }
 
