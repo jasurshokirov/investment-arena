@@ -152,7 +152,64 @@ export const TEMPLATES: Record<string, { headline: string; summary: string; sect
   ],
 };
 
-export const CURRENT_GENERATOR_VERSION = 2;
+export const CURRENT_GENERATOR_VERSION = 3;
+
+export type EventFundamentals = {
+  ticker: string;
+  revenueGrowth: number;
+  operatingMargin: number;
+  analystRevision: number;
+};
+
+const COMPANY_STORIES: {
+  headline: (name: string) => string;
+  summary: (name: string, ticker: string, detail: string) => string;
+  sign: number;
+  category: string;
+}[] = [
+  {
+    headline: (name) => `${name} reports firmer customer orders`,
+    summary: (name, ticker, detail) =>
+      `${name} (${ticker}) says customers are placing larger orders. ${detail} If those orders convert, revenue can follow. If customers delay, the next session can reverse.`,
+    sign: 1,
+    category: "order intake",
+  },
+  {
+    headline: (name) => `${name} flags slower customer decisions`,
+    summary: (name, ticker, detail) =>
+      `${name} (${ticker}) says customers are taking longer to commit. ${detail} Slower orders usually hit near-term revenue before the rest of the sector moves.`,
+    sign: -1,
+    category: "order slowdown",
+  },
+  {
+    headline: (name) => `${name} lifts its margin outlook`,
+    summary: (name, ticker, detail) =>
+      `${name} (${ticker}) describes better pricing or lower unit costs. ${detail} A margin upgrade matters most if revenue is also holding.`,
+    sign: 1,
+    category: "margin upgrade",
+  },
+  {
+    headline: (name) => `${name} warns that costs are rising faster than prices`,
+    summary: (name, ticker, detail) =>
+      `${name} (${ticker}) says input costs are outrunning selling prices. ${detail} Margin pressure can outweigh a stable sales headline.`,
+    sign: -1,
+    category: "margin pressure",
+  },
+  {
+    headline: (name) => `${name} wins a supply agreement with a major customer`,
+    summary: (name, ticker, detail) =>
+      `${name} (${ticker}) secured a supply agreement. ${detail} The benefit depends on volume and whether the customer can still delay shipments.`,
+    sign: 1,
+    category: "customer win",
+  },
+  {
+    headline: (name) => `${name} loses share in a key customer program`,
+    summary: (name, ticker, detail) =>
+      `${name} (${ticker}) is losing a slot in a customer program. ${detail} Share loss is company-specific even if the sector headline is calm.`,
+    sign: -1,
+    category: "share loss",
+  },
+];
 
 export function generateModelEvents(input: {
   seed: string;
@@ -161,6 +218,7 @@ export function generateModelEvents(input: {
   assets: UniverseAsset[];
   intensity: "low" | "medium" | "high";
   generatorVersion?: number;
+  fundamentals?: EventFundamentals[];
 }): GeneratedEvent[] {
   const rand = sessionRng(input.seed, input.sessionIndex, "events");
   const templates = TEMPLATES[input.scenarioId] ?? TEMPLATES["custom-hybrid"];
@@ -199,6 +257,12 @@ export function generateModelEvents(input: {
     });
   }
 
+  const version = input.generatorVersion ?? CURRENT_GENERATOR_VERSION;
+  if (version >= 3) {
+    events.push(...companyStories(input));
+    return events;
+  }
+
   const companies = input.assets.filter((asset) => asset.assetType !== "etf");
   if (companies.length > 0 && rand() > 0.45) {
     const asset = companies[Math.floor(rand() * companies.length)];
@@ -221,4 +285,48 @@ export function generateModelEvents(input: {
   }
 
   return events;
+}
+
+function companyStories(input: {
+  seed: string;
+  sessionIndex: number;
+  scenarioId: string;
+  assets: UniverseAsset[];
+  fundamentals?: EventFundamentals[];
+}): GeneratedEvent[] {
+  const rand = sessionRng(input.seed, input.sessionIndex, "company-events");
+  const companies = input.assets.filter((asset) => asset.assetType !== "etf");
+  const used = new Set<number>();
+  return companies.map((asset) => {
+    const facts = input.fundamentals?.find((row) => row.ticker === asset.ticker);
+    const preferPositive = (facts?.analystRevision ?? 0) + (facts?.revenueGrowth ?? 0) + ((facts?.operatingMargin ?? 0.15) - 0.15) > 0;
+    const scenarioTilt = input.scenarioId === "bear-market" || input.scenarioId === "semiconductor-crisis" ? -1 : 1;
+    const wantPositive = rand() > 0.42 ? preferPositive : scenarioTilt > 0;
+    const choices = COMPANY_STORIES.map((story, index) => ({ story, index })).filter(
+      (item) => (wantPositive ? item.story.sign > 0 : item.story.sign < 0) && !used.has(item.index),
+    );
+    const pool = choices.length > 0 ? choices : COMPANY_STORIES.map((story, index) => ({ story, index }));
+    const picked = pool[Math.floor(rand() * pool.length)];
+    used.add(picked.index);
+    if (used.size >= COMPANY_STORIES.length) used.clear();
+    const size = 0.01 + rand() * 0.016;
+    const detail = facts
+      ? `Latest desk figures: revenue growth ${(facts.revenueGrowth * 100).toFixed(1)}%, operating margin ${(facts.operatingMargin * 100).toFixed(1)}%, revision ${(facts.analystRevision * 100).toFixed(1)}%.`
+      : "Compare this company note with the market headline before acting.";
+    const magnitude = Number((picked.story.sign * size).toFixed(4));
+    return {
+      scope: "company" as const,
+      headline: picked.story.headline(asset.name),
+      summary: picked.story.summary(asset.name, asset.ticker, detail),
+      magnitude,
+      exposures: input.assets.map((row) => ({
+        ticker: row.ticker,
+        exposure: row.ticker === asset.ticker ? 1 : row.sector === asset.sector ? 0.25 : 0,
+      })),
+      source: "model" as const,
+      category: picked.story.category,
+      sentiment: picked.story.sign > 0 ? ("positive" as const) : ("negative" as const),
+      durationSessions: 2,
+    };
+  });
 }

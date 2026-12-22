@@ -103,6 +103,8 @@ export function localizeEvents(events: GeneratedEvent[], language: UiLanguage): 
   return events.map((event) => {
     const known = HEADLINES[event.headline];
     if (known) return { ...event, headline: known.headline, summary: known.summary, category: localizeCategory(event.category) };
+    const story = translateCompanyStory(event);
+    if (story) return story;
     const company = event.headline.match(/^(.*) (raises|cuts) its operating outlook$/);
     if (company) {
       const raises = company[2] === "raises";
@@ -115,6 +117,29 @@ export function localizeEvents(events: GeneratedEvent[], language: UiLanguage): 
     }
     return event;
   });
+}
+
+function translateCompanyStory(event: GeneratedEvent): GeneratedEvent | null {
+  const patterns: { match: RegExp; headline: (name: string) => string; category: string }[] = [
+    { match: /^(.*) reports firmer customer orders$/, headline: (name) => `${name} が顧客からの受注増を報告`, category: "受注" },
+    { match: /^(.*) flags slower customer decisions$/, headline: (name) => `${name} が顧客判断の遅れを指摘`, category: "受注減速" },
+    { match: /^(.*) lifts its margin outlook$/, headline: (name) => `${name} が利益率見通しを引き上げ`, category: "利益率上方修正" },
+    { match: /^(.*) warns that costs are rising faster than prices$/, headline: (name) => `${name} が価格より速いコスト上昇を警告`, category: "利益率圧力" },
+    { match: /^(.*) wins a supply agreement with a major customer$/, headline: (name) => `${name} が主要顧客と供給契約を獲得`, category: "顧客獲得" },
+    { match: /^(.*) loses share in a key customer program$/, headline: (name) => `${name} が主要顧客プログラムでシェアを失う`, category: "シェア喪失" },
+  ];
+  for (const pattern of patterns) {
+    const found = event.headline.match(pattern.match);
+    if (!found) continue;
+    const ticker = event.exposures.find((row) => row.exposure >= 0.8)?.ticker ?? "";
+    return {
+      ...event,
+      headline: pattern.headline(found[1]),
+      summary: `${found[1]}（${ticker}）の会社固有のニュースです。市場全体の見出しとは分けて読んでください。売上成長、利益率、修正の数字と照らして判断できます。`,
+      category: pattern.category,
+    };
+  }
+  return null;
 }
 
 export function localizeMacro(scenarioId: string, sessionNumber: number, language: UiLanguage, fallback: string): string {

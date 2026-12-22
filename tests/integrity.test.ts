@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { CURRENT_GENERATOR_VERSION, TEMPLATES, generateModelEvents } from "../src/lib/engines/events";
+import { TEMPLATES, generateModelEvents } from "../src/lib/engines/events";
 import { simulateSessionPrices } from "../src/lib/engines/pricing";
 import { markToMarket } from "../src/lib/engines/trading";
 import { ASSETS } from "../src/lib/universe";
@@ -41,7 +41,7 @@ describe("generator version and news sign", () => {
         scenarioId: "ai-boom",
         assets,
         intensity: "high",
-        generatorVersion: CURRENT_GENERATOR_VERSION,
+        generatorVersion: 2,
       });
       for (const event of nextEvents) {
         const template = Object.values(TEMPLATES)
@@ -51,6 +51,27 @@ describe("generator version and news sign", () => {
         if (event.headline.includes("raises")) expect(event.magnitude).toBeGreaterThan(0);
         if (event.headline.includes("cuts")) expect(event.magnitude).toBeLessThan(0);
       }
+    }
+  });
+
+  it("gives each stock its own company headline in generator version 3", () => {
+    const universe = ASSETS.filter((asset) => ["NVDA", "AMD", "INTC", "AVGO"].includes(asset.ticker));
+    const events = generateModelEvents({
+      seed: "stock-news",
+      sessionIndex: 1,
+      scenarioId: "custom-hybrid",
+      assets: universe,
+      intensity: "medium",
+      generatorVersion: 3,
+    });
+    const company = events.filter((event) => event.scope === "company");
+    expect(company).toHaveLength(universe.length);
+    const headlines = company.map((event) => event.headline);
+    expect(new Set(headlines).size).toBe(headlines.length);
+    for (const asset of universe) {
+      const own = company.find((event) => event.exposures.some((row) => row.ticker === asset.ticker && row.exposure === 1));
+      expect(own?.headline.includes(asset.name)).toBe(true);
+      expect(Math.sign(own?.magnitude ?? 0)).toBe(own?.sentiment === "positive" ? 1 : -1);
     }
   });
 

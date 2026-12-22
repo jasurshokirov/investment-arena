@@ -32,7 +32,9 @@ export function presentMarketText(text: string): string {
     .replace(/\bthe simulated earnings path\b/gi, "the earnings path")
     .replace(/Subsequent sessions are fictional\.\s*/gi, "")
     .replace(/\bfictional continuation of the anchored starting market\b/gi, "continuation of the opening market")
-    .replace(/\b(fictional|simulated|hybrid)\b/gi, "")
+    .replace(/The event is invented for the session and priced through company exposures\./gi, "A supply development changes competitive positions across the group.")
+    .replace(/The market keeps the real starting quotes and invents the next development\./gi, "New demand figures come in away from the path investors had been using.")
+    .replace(/\b(fictional|simulated|hybrid|invented|invents)\b/gi, "")
     .replace(/\s{2,}/g, " ")
     .replace(/\s+([,.])/g, "$1")
     .trim();

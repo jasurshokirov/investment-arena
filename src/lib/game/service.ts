@@ -111,7 +111,12 @@ export async function createGame(viewer: Viewer, input: CreateGameInput): Promis
   }
 
   const language = normalizeLanguage(input.language);
-  const events = localizeEvents(
+  const bars = openingBars(
+    [...assets, assetOrGeneric(benchmark)],
+    closes,
+  );
+  const fundamentals = assets.map((asset) => seedFundamentals(asset.ticker, asset.assetType));
+  const openingEvents = localizeEvents(
     generateModelEvents({
       seed,
       sessionIndex: 0,
@@ -119,14 +124,10 @@ export async function createGame(viewer: Viewer, input: CreateGameInput): Promis
       assets,
       intensity: input.eventIntensity,
       generatorVersion: CURRENT_GENERATOR_VERSION,
+      fundamentals,
     }),
     language,
   );
-  const bars = openingBars(
-    [...assets, assetOrGeneric(benchmark)],
-    closes,
-  );
-  const fundamentals = assets.map((asset) => seedFundamentals(asset.ticker, asset.assetType));
 
   await withTransaction(async (tx) => {
     await tx.query(
@@ -178,7 +179,7 @@ export async function createGame(viewer: Viewer, input: CreateGameInput): Promis
         gameId,
         days[0],
         JSON.stringify({ source: bundle.source, quotes: closes, startDate: days[0] }),
-        JSON.stringify({ prices: closes, events }),
+        JSON.stringify({ prices: closes, events: openingEvents }),
       ],
     );
 
@@ -201,7 +202,7 @@ export async function createGame(viewer: Viewer, input: CreateGameInput): Promis
       );
     }
 
-    for (const event of events) {
+    for (const event of openingEvents) {
       await tx.query(
         `insert into market_events (id, game_id, session_id, scope, headline, summary, magnitude, exposures, source, category, sentiment, duration_sessions, impact)
          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
@@ -379,6 +380,10 @@ export async function advanceGame(viewer: Viewer, gameId: string, fromSessionInd
     );
 
     const language = normalizeLanguage(game.ui_language);
+    const priorFacts = await sql<{ ticker: string; revenue_growth: string; operating_margin: string; analyst_revision: string }>(
+      `select ticker, revenue_growth, operating_margin, analyst_revision from company_fundamentals where session_id = $1`,
+      [previous.id],
+    );
     let events: GeneratedEvent[] = localizeEvents(
       generateModelEvents({
         seed: game.seed,
@@ -387,9 +392,16 @@ export async function advanceGame(viewer: Viewer, gameId: string, fromSessionInd
         assets: universe.filter((asset) => playable.has(asset.ticker)),
         intensity: game.event_intensity as "low" | "medium" | "high",
         generatorVersion: game.generator_version ?? 1,
+        fundamentals: priorFacts.map((row) => ({
+          ticker: row.ticker,
+          revenueGrowth: n(row.revenue_growth),
+          operatingMargin: n(row.operating_margin),
+          analystRevision: n(row.analyst_revision),
+        })),
       }),
       language,
     );
+    const companyEvents = events.filter((event) => event.scope === "company");
     let marketBias: number | undefined;
     let macroSummary = localizeMacro(
       game.scenario,
@@ -409,13 +421,16 @@ export async function advanceGame(viewer: Viewer, gameId: string, fromSessionInd
         language,
       });
       if (brief) {
-        events = brief.events.map((event) => ({
-          ...event,
-          source: "ai" as const,
-          category: event.category ?? "market",
-          sentiment: event.sentiment ?? (event.magnitude >= 0 ? "positive" : "negative"),
-          durationSessions: event.durationSessions ?? 2,
-        }));
+        events = [
+          ...brief.events.map((event) => ({
+            ...event,
+            source: "ai" as const,
+            category: event.category ?? "market",
+            sentiment: event.sentiment ?? (event.magnitude >= 0 ? "positive" : "negative"),
+            durationSessions: event.durationSessions ?? 2,
+          })),
+          ...companyEvents,
+        ];
         marketBias = brief.marketBias;
         macroSummary = brief.macroSummary;
         aiMode = brief.model;

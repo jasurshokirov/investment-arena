@@ -8,5 +8,8 @@ describe("in-game market copy", () => {
     expect(presentMarketText("Latest available Yahoo Finance quotes. Subsequent sessions are fictional.")).toBe(
       "Latest available Yahoo Finance quotes.",
     );
+    expect(presentMarketText("The event is invented for the session and priced through company exposures.")).toBe(
+      "A supply development changes competitive positions across the group.",
+    );
   });
 });

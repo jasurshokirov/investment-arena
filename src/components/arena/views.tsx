@@ -154,10 +154,22 @@ export function MarketsView() {
             <CardDescription>{t("nameNewsHint")}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
-            {relatedNews(game.events, active?.ticker).length === 0 ? (
+            <p className="text-xs tracking-[0.16em] text-primary uppercase">{t("companyNews")}</p>
+            {companyNews(game.events, active?.ticker).length === 0 ? (
+              <p className="text-sm text-muted-foreground">{t("noCompanyNews")}</p>
+            ) : (
+              companyNews(game.events, active?.ticker).map((event) => (
+                <div key={event.id}>
+                  <div className="font-medium">{presentMarketText(event.headline)}</div>
+                  <div className="text-xs text-muted-foreground">{presentMarketText(event.summary)}</div>
+                </div>
+              ))
+            )}
+            <p className="text-xs tracking-[0.16em] text-primary uppercase">{t("marketNews")}</p>
+            {marketNews(game.events).length === 0 ? (
               <p className="text-sm text-muted-foreground">{t("noHeadlines")}</p>
             ) : (
-              relatedNews(game.events, active?.ticker).map((event) => (
+              marketNews(game.events).map((event) => (
                 <div key={event.id}>
                   <div className="font-medium">{presentMarketText(event.headline)}</div>
                   <div className="text-xs text-muted-foreground">{presentMarketText(event.summary)}</div>
@@ -189,13 +201,20 @@ function chartBars(active: { history: { date: string; open: number; high: number
   ];
 }
 
-function relatedNews(
-  events: { id: string; headline: string; summary: string; exposures: { ticker: string; exposure: number }[] }[],
+function companyNews(
+  events: { id: string; scope: string; headline: string; summary: string; exposures: { ticker: string; exposure: number }[] }[],
   ticker?: string,
 ) {
-  if (!ticker) return events;
-  const matched = events.filter((event) => event.exposures.some((row) => row.ticker === ticker && Math.abs(row.exposure) >= 0.4));
-  return matched.length > 0 ? matched : events;
+  if (!ticker) return [];
+  return events.filter(
+    (event) =>
+      event.scope === "company" &&
+      (event.headline.includes(ticker) || event.exposures.some((row) => row.ticker === ticker && row.exposure >= 0.8)),
+  );
+}
+
+function marketNews(events: { id: string; scope: string; headline: string; summary: string }[]) {
+  return events.filter((event) => event.scope !== "company");
 }
 
 export function NewsView() {
@@ -211,7 +230,7 @@ export function NewsView() {
         </CardHeader>
       </Card>
       {game.events.length === 0 ? <p className="text-sm text-muted-foreground">{t("noHeadlines")}</p> : null}
-      {game.events.map((event) => (
+      {[...game.events.filter((event) => event.scope === "company"), ...game.events.filter((event) => event.scope !== "company")].map((event) => (
         <Card key={event.id}>
           <CardHeader>
             <CardTitle>{presentMarketText(event.headline)}</CardTitle>
