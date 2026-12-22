@@ -1,5 +1,4 @@
 import { sessionRng } from "../rng";
-import { getScenario } from "../scenarios";
 import type { UniverseAsset } from "../universe";
 
 export type GeneratedEvent = {
@@ -91,7 +90,7 @@ export const TEMPLATES: Record<string, { headline: string; summary: string; sect
     },
     {
       headline: "Investors rotate toward cash and defensive assets",
-      summary: "The simulated tape rewards balance-sheet strength over expansion stories.",
+      summary: "The tape rewards balance-sheet strength over expansion stories.",
       sign: -1,
     },
   ],
@@ -136,18 +135,18 @@ export const TEMPLATES: Record<string, { headline: string; summary: string; sect
   ],
   "custom-hybrid": [
     {
-      headline: "Fictional policy note shifts sector leadership",
-      summary: "The simulated session introduces a discrete shock on top of the real starting market.",
+      headline: "Policy note shifts sector leadership",
+      summary: "A policy development changes which sectors lead the session.",
       sign: 1,
     },
     {
-      headline: "A fictional supply agreement reshuffles competitive positions",
-      summary: "The event is invented for the session and priced through company exposures.",
+      headline: "A supply agreement reshuffles competitive positions",
+      summary: "A new supply agreement changes competitive positions across the group.",
       sign: 1,
     },
     {
-      headline: "Simulated demand data surprises the consensus path",
-      summary: "The hybrid market keeps the real starting quotes and invents the next development.",
+      headline: "Demand data surprises the consensus path",
+      summary: "New demand figures come in away from the path investors had been using.",
       sign: -1,
     },
   ],
@@ -167,7 +166,6 @@ export function generateModelEvents(input: {
   const templates = TEMPLATES[input.scenarioId] ?? TEMPLATES["custom-hybrid"];
   const count = input.intensity === "low" ? 1 : input.intensity === "high" ? 3 : 2;
   const events: GeneratedEvent[] = [];
-  const scenario = getScenario(input.scenarioId);
 
   const used = new Set<string>();
   for (let i = 0; i < count; i += 1) {
@@ -191,7 +189,7 @@ export function generateModelEvents(input: {
     events.push({
       scope: template.sector ? "sector" : "macro",
       headline: template.headline,
-      summary: `${template.summary} Scenario context: ${scenario.name}.`,
+      summary: template.summary,
       magnitude: Number(magnitude.toFixed(4)),
       exposures,
       source: "model",
@@ -209,7 +207,7 @@ export function generateModelEvents(input: {
     events.push({
       scope: "company",
       headline: `${asset.name} ${beat ? "raises" : "cuts"} its operating outlook`,
-      summary: `Company-specific commentary changes the simulated earnings path for ${asset.ticker}.`,
+      summary: `Company commentary changes the earnings path for ${asset.ticker}.`,
       magnitude,
       exposures: input.assets.map((row) => ({
         ticker: row.ticker,

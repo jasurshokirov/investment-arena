@@ -4,6 +4,15 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -48,6 +57,8 @@ export function NewGameForm() {
   const [results, setResults] = useState<{ ticker: string; name: string }[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [termsOpen, setTermsOpen] = useState(false);
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
 
   const endDate = useMemo(() => addDays(startDate, sessions), [startDate, sessions]);
 
@@ -280,9 +291,47 @@ export function NewGameForm() {
       )}
 
       {error ? <p className="text-sm text-rose-400">{error}</p> : null}
-      <Button size="lg" disabled={busy || tickers.length < 2} onClick={start}>
-        {busy ? "Anchoring the market…" : "Open the first session"}
+      <Button size="lg" disabled={busy || tickers.length < 2} onClick={() => setTermsOpen(true)}>
+        {busy ? "Opening the session…" : "Open the first session"}
       </Button>
+      <Dialog open={termsOpen} onOpenChange={setTermsOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Before the first session</DialogTitle>
+            <DialogDescription>
+              This competition is a fictional game for education only. It is not investment advice, and it does not place real orders.
+            </DialogDescription>
+          </DialogHeader>
+          <label className="flex items-start gap-2 text-sm">
+            <Checkbox checked={acceptedTerms} onCheckedChange={(checked) => setAcceptedTerms(checked === true)} aria-label="Agree to the terms and privacy policy" />
+            <span>
+              I agree to the{" "}
+              <Link className="underline" href="/terms">
+                terms
+              </Link>{" "}
+              and{" "}
+              <Link className="underline" href="/privacy">
+                privacy policy
+              </Link>
+              . I understand this is a fictional educational game.
+            </span>
+          </label>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setTermsOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              disabled={!acceptedTerms || busy}
+              onClick={() => {
+                setTermsOpen(false);
+                void start();
+              }}
+            >
+              Agree and start
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </main>
   );
 }

@@ -13,7 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import type { GameView } from "@/lib/game/types";
-import { formatMoney, formatPct, pnlClass } from "@/lib/format";
+import { formatMoney, formatPct, pnlClass, presentMarketText } from "@/lib/format";
 
 type GameContextValue = {
   game: GameView | null;
@@ -52,6 +52,7 @@ export function GameShell({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<"order" | "advance" | "other" | null>(null);
   const [confirmNew, setConfirmNew] = useState(false);
 
   const refresh = useCallback(async () => {
@@ -86,6 +87,7 @@ export function GameShell({ children }: { children: React.ReactNode }) {
 
   const advance = useCallback(async () => {
     setBusy(true);
+    setPending("advance");
     setError(null);
     try {
       const response = await fetch(`/api/games/${gameId}/advance`, {
@@ -101,11 +103,13 @@ export function GameShell({ children }: { children: React.ReactNode }) {
       setError(err instanceof Error ? err.message : "Could not prepare the next session.");
     } finally {
       setBusy(false);
+      setPending(null);
     }
   }, [game, gameId, router]);
 
   const close = useCallback(async () => {
     setBusy(true);
+    setPending("other");
     try {
       const response = await fetch(`/api/games/${gameId}/close`, { method: "POST" });
       const payload = await response.json();
@@ -115,12 +119,14 @@ export function GameShell({ children }: { children: React.ReactNode }) {
       setError(err instanceof Error ? err.message : "Could not close the competition.");
     } finally {
       setBusy(false);
+      setPending(null);
     }
   }, [gameId]);
 
   const trade = useCallback(
     async (input: { ticker: string; side: "buy" | "sell"; quantity?: number; notional?: number; clientOrderId?: string }) => {
       setBusy(true);
+      setPending("order");
       setError(null);
       try {
         const response = await fetch(`/api/games/${gameId}/orders`, {
@@ -136,6 +142,7 @@ export function GameShell({ children }: { children: React.ReactNode }) {
         throw err;
       } finally {
         setBusy(false);
+        setPending(null);
       }
     },
     [gameId],
@@ -195,7 +202,7 @@ export function GameShell({ children }: { children: React.ReactNode }) {
                   </Button>
                   {game.status === "active" ? (
                     <Button onClick={advance} disabled={busy}>
-                      {busy ? "Preparing…" : game.sessionIndex + 1 >= game.sessionCount ? "Finish and score" : "Next day"}
+                      {pending === "advance" ? "Preparing…" : game.sessionIndex + 1 >= game.sessionCount ? "Finish and score" : "Next day"}
                     </Button>
                   ) : (
                     <Button nativeButton={false} render={<Link href={`/games/${gameId}/results`} />}>
@@ -226,10 +233,11 @@ export function GameShell({ children }: { children: React.ReactNode }) {
         <div className="mx-auto max-w-7xl px-4 py-5">
           {loading ? <p className="text-sm text-muted-foreground">Loading the competition…</p> : null}
           {error ? <p className="mb-4 text-sm text-rose-400">{error}</p> : null}
-          {busy && game?.status === "active" ? (
+          {pending === "advance" && game?.status === "active" ? (
             <p className="mb-4 text-sm text-primary">Preparing the next session. Exit desk keeps this competition saved.</p>
           ) : null}
-          {game?.dataNote ? <p className="mb-4 text-xs text-muted-foreground">{game.dataNote}</p> : null}
+          {pending === "order" ? <p className="mb-4 text-sm text-primary">Sending the order…</p> : null}
+          {game?.dataNote ? <p className="mb-4 text-xs text-muted-foreground">{presentMarketText(game.dataNote)}</p> : null}
           {game?.status === "completed" ? (
             <div className="mb-4 flex flex-wrap gap-2">
               <Button nativeButton={false} render={<Link href="/new" />}>

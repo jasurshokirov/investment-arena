@@ -131,7 +131,7 @@ export function decideJas(context: JasContext): SamDecision {
       orders.length === 0
         ? "JAS CORP held cash and existing positions. No order cleared the valuation, event, and risk screen."
         : `JAS CORP submitted ${buys.length} buy and ${sells.length} sell order${orders.length === 1 ? "" : "s"}: ${traded}.`,
-    marketConditions: "JAS CORP used only the current session prices, news, and simulated fundamentals.",
+    marketConditions: "JAS CORP used only the current session prices, news, and company fundamentals.",
     bullCase: lead ? [`${lead.ticker} currently ranks highest on the stricter JAS screen.`] : ["No name currently clears the buy screen."],
     bearCase: ["Sector crowding or a false event signal can invalidate a new semiconductor add."],
     portfolioImplications: `Cash floor is ${(cashFloor * 100).toFixed(0)}% and no name may exceed ${(nameCap * 100).toFixed(0)}%.`,

@@ -5,7 +5,7 @@ import { ColorType, createChart, LineSeries } from "lightweight-charts";
 
 type Point = { date: string; player: number; sam: number; jas: number; benchmark: number };
 
-export function EquityChart({ points }: { points: Point[] }) {
+export function EquityChart({ points, showRivals = true }: { points: Point[]; showRivals?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -24,16 +24,18 @@ export function EquityChart({ points }: { points: Point[] }) {
       timeScale: { borderVisible: false },
     });
     const player = chart.addSeries(LineSeries, { color: "#f5c16c", lineWidth: 2 });
-    const sam = chart.addSeries(LineSeries, { color: "#7dd3fc", lineWidth: 2 });
-    const jas = chart.addSeries(LineSeries, { color: "#c4b5fd", lineWidth: 2 });
     const bench = chart.addSeries(LineSeries, { color: "#94a3b8", lineWidth: 1 });
     player.setData(points.map((point) => ({ time: point.date, value: point.player })));
-    sam.setData(points.map((point) => ({ time: point.date, value: point.sam })));
-    jas.setData(points.map((point) => ({ time: point.date, value: point.jas })));
+    if (showRivals) {
+      const sam = chart.addSeries(LineSeries, { color: "#7dd3fc", lineWidth: 2 });
+      const jas = chart.addSeries(LineSeries, { color: "#c4b5fd", lineWidth: 2 });
+      sam.setData(points.map((point) => ({ time: point.date, value: point.sam })));
+      jas.setData(points.map((point) => ({ time: point.date, value: point.jas })));
+    }
     bench.setData(points.map((point) => ({ time: point.date, value: point.benchmark })));
     chart.timeScale().fitContent();
     return () => chart.remove();
-  }, [points]);
+  }, [points, showRivals]);
 
-  return <div ref={ref} className="h-56 w-full md:h-72" role="img" aria-label="Equity chart for you, SAM Ltd., JAS CORP, and the benchmark" />;
+  return <div ref={ref} className="h-56 w-full md:h-72" role="img" aria-label={showRivals ? "Equity chart for you, SAM Ltd., JAS CORP, and the benchmark" : "Equity chart for you and the benchmark"} />;
 }

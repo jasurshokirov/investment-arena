@@ -71,6 +71,7 @@ export type GameView = {
   volatility: string;
   eventIntensity: string;
   benchmarkTicker: string;
+  maxPositionPct: number;
   dataSource: string;
   dataNote: string;
   aiMode: string;
@@ -93,7 +94,7 @@ export type GameView = {
     close: number;
     previousClose: number;
     changePct: number;
-    history: { date: string; open: number; high: number; low: number; close: number }[];
+    history: { date: string; open: number; high: number; low: number; close: number; volume: number }[];
   }[];
   events: {
     id: string;
@@ -105,6 +106,7 @@ export type GameView = {
     sentiment: string;
     durationSessions: number;
     magnitude: number;
+    exposures: { ticker: string; exposure: number }[];
   }[];
   macro: Record<string, unknown>;
   fundamentals: {

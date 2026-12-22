@@ -20,3 +20,20 @@ export function pnlClass(value: number): string {
   if (value < 0) return "text-rose-400";
   return "text-muted-foreground";
 }
+
+export function presentMarketText(text: string): string {
+  return text
+    .replace(/Scenario context:\s*[^.]*\.?/gi, "")
+    .replace(/\bFictional policy note\b/gi, "Policy note")
+    .replace(/\bA fictional supply agreement\b/gi, "A supply agreement")
+    .replace(/\bSimulated demand data\b/gi, "Demand data")
+    .replace(/\bThe simulated tape\b/gi, "The tape")
+    .replace(/\bthe simulated session\b/gi, "the session")
+    .replace(/\bthe simulated earnings path\b/gi, "the earnings path")
+    .replace(/Subsequent sessions are fictional\.\s*/gi, "")
+    .replace(/\bfictional continuation of the anchored starting market\b/gi, "continuation of the opening market")
+    .replace(/\b(fictional|simulated|hybrid)\b/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/\s+([,.])/g, "$1")
+    .trim();
+}

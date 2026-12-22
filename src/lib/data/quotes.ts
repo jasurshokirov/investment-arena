@@ -35,7 +35,7 @@ export async function loadStartingQuotes(
       asOf,
       note: preferHistorical
         ? `Historical closes on or before ${startDate}, from Yahoo Finance.`
-        : "Latest available Yahoo Finance quotes. Subsequent sessions are fictional.",
+        : "Latest available Yahoo Finance quotes.",
     };
   } catch (error) {
     const missing = unique.filter((ticker) => REFERENCE_SNAPSHOT.prices[ticker] == null);

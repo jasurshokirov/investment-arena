@@ -284,7 +284,7 @@ export async function placeOrder(
     quantity,
     clientOrderId: input.clientOrderId,
   });
-  await refreshEquity(gameId, session.id);
+  await refreshPlayerEquity(gameId, session.id, portfolio.id);
 }
 
 export async function advanceGame(viewer: Viewer, gameId: string, fromSessionIndex?: number): Promise<GameView> {
@@ -375,7 +375,7 @@ export async function advanceGame(viewer: Viewer, gameId: string, fromSessionInd
       generatorVersion: game.generator_version ?? 1,
     });
     let marketBias: number | undefined;
-    let macroSummary = `${getScenario(game.scenario).description} Session ${nextIndex + 1} is a fictional continuation of the anchored starting market.`;
+    let macroSummary = `${getScenario(game.scenario).description} Session ${nextIndex + 1} continues from the opening market.`;
     let aiMode = game.ai_mode;
 
     if (game.market_conditions_mode === "ai") {
@@ -584,89 +584,88 @@ export async function getGameView(viewer: Viewer, gameId: string): Promise<GameV
   const game = await loadOwnedGame(viewer, gameId);
   const days = tradingDaysInclusive(isoDate(game.start_date), isoDate(game.end_date));
   const session = await currentSession(gameId);
-  const assets = await sql<{ ticker: string; name: string; sector: string; asset_type: string }>(
-    `select ticker, name, sector, asset_type from game_assets where game_id = $1 order by ticker`,
-    [gameId],
-  );
-  const prices = await sql<{
-    ticker: string;
-    close: string;
-    previous_close: string;
-  }>(`select ticker, close, previous_close from market_prices where session_id = $1`, [session.id]);
-  const priceMap = Object.fromEntries(prices.map((row) => [row.ticker, n(row.close)]));
-  const historyRows = await sql<{
-    ticker: string;
-    session_date: string;
-    open: string;
-    high: string;
-    low: string;
-    close: string;
-    session_index: number;
-  }>(
-    `select p.ticker, s.session_date, p.open, p.high, p.low, p.close, s.session_index
-     from market_prices p join market_sessions s on s.id = p.session_id
-     where p.game_id = $1 order by s.session_index`,
-    [gameId],
-  );
-
-  const player = await portfolioByParticipant(gameId, "player");
-  const sam = await portfolioByParticipant(gameId, "sam");
-  const jas = await portfolioByParticipantOptional(gameId, "jas");
-  const playerBook = await loadBook(player.id, priceMap, n(game.starting_capital));
-  const samBook = await loadBook(sam.id, priceMap, n(game.starting_capital));
-  const jasBook = jas ? await loadBook(jas.id, priceMap, n(game.starting_capital)) : null;
-
-  const events = await sql<{
-    id: string;
-    scope: string;
-    headline: string;
-    summary: string;
-    source: string;
-    category: string | null;
-    sentiment: string | null;
-    duration_sessions: number | null;
-    magnitude: string;
-  }>(
-    `select id, scope, headline, summary, source, category, sentiment, duration_sessions, magnitude from market_events where session_id = $1`,
-    [session.id],
-  );
-  const macroRows = await sql<{ payload: Record<string, unknown> | string }>(
-    `select payload from macro_snapshots where session_id = $1`,
-    [session.id],
-  );
-  const fundamentals = await sql<{
-    ticker: string;
-    revenue_growth: string;
-    gross_margin: string;
-    operating_margin: string;
-    pe_ratio: string;
-    analyst_revision: string;
-  }>(`select ticker, revenue_growth, gross_margin, operating_margin, pe_ratio, analyst_revision from company_fundamentals where session_id = $1`, [
-    session.id,
+  const [assets, prices, historyRows, player, sam, jas, events, macroRows, fundamentals, orders] = await Promise.all([
+    sql<{ ticker: string; name: string; sector: string; asset_type: string }>(
+      `select ticker, name, sector, asset_type from game_assets where game_id = $1 order by ticker`,
+      [gameId],
+    ),
+    sql<{ ticker: string; close: string; previous_close: string }>(
+      `select ticker, close, previous_close from market_prices where session_id = $1`,
+      [session.id],
+    ),
+    sql<{
+      ticker: string;
+      session_date: string;
+      open: string;
+      high: string;
+      low: string;
+      close: string;
+      volume: string;
+      session_index: number;
+    }>(
+      `select p.ticker, s.session_date, p.open, p.high, p.low, p.close, p.volume, s.session_index
+       from market_prices p join market_sessions s on s.id = p.session_id
+       where p.game_id = $1 order by s.session_index`,
+      [gameId],
+    ),
+    portfolioByParticipant(gameId, "player"),
+    portfolioByParticipant(gameId, "sam"),
+    portfolioByParticipantOptional(gameId, "jas"),
+    sql<{
+      id: string;
+      scope: string;
+      headline: string;
+      summary: string;
+      source: string;
+      category: string | null;
+      sentiment: string | null;
+      duration_sessions: number | null;
+      magnitude: string;
+      exposures: { ticker: string; exposure: number }[] | string;
+    }>(
+      `select id, scope, headline, summary, source, category, sentiment, duration_sessions, magnitude, exposures from market_events where session_id = $1`,
+      [session.id],
+    ),
+    sql<{ payload: Record<string, unknown> | string }>(`select payload from macro_snapshots where session_id = $1`, [session.id]),
+    sql<{
+      ticker: string;
+      revenue_growth: string;
+      gross_margin: string;
+      operating_margin: string;
+      pe_ratio: string;
+      analyst_revision: string;
+    }>(`select ticker, revenue_growth, gross_margin, operating_margin, pe_ratio, analyst_revision from company_fundamentals where session_id = $1`, [
+      session.id,
+    ]),
+    sql<{
+      id: string;
+      ticker: string;
+      side: string;
+      quantity: string;
+      status: string;
+      submitted_at: string;
+      participant: string;
+      session_id: string;
+      price: string | null;
+      cash_delta: string | null;
+      realized_pnl: string | null;
+    }>(
+      `select o.id, o.ticker, o.side, o.quantity, o.status, o.submitted_at, o.session_id, p.participant, e.price, e.cash_delta, e.realized_pnl
+       from orders o
+       join portfolios p on p.id = o.portfolio_id
+       left join executions e on e.order_id = o.id
+       where o.game_id = $1
+       order by o.submitted_at desc
+       limit 120`,
+      [gameId],
+    ),
   ]);
-
-  const orders = await sql<{
-    id: string;
-    ticker: string;
-    side: string;
-    quantity: string;
-    status: string;
-    submitted_at: string;
-    participant: string;
-    session_id: string;
-    price: string | null;
-    cash_delta: string | null;
-    realized_pnl: string | null;
-  }>(
-    `select o.id, o.ticker, o.side, o.quantity, o.status, o.submitted_at, o.session_id, p.participant, e.price, e.cash_delta, e.realized_pnl
-     from orders o
-     join portfolios p on p.id = o.portfolio_id
-     left join executions e on e.order_id = o.id
-     where o.game_id = $1
-     order by o.submitted_at desc
-     limit 120`,
-    [gameId],
-  );
+  const priceMap = Object.fromEntries(prices.map((row) => [row.ticker, n(row.close)]));
+  const [playerBook, samBook, jasBook] = await Promise.all([
+    loadBook(player.id, priceMap, n(game.starting_capital)),
+    loadBook(sam.id, priceMap, n(game.starting_capital)),
+    jas ? loadBook(jas.id, priceMap, n(game.starting_capital)) : Promise.resolve(null),
+  ]);
 
   const equityRows = await sql<{
     participant: string;
@@ -739,6 +738,7 @@ export async function getGameView(viewer: Viewer, gameId: string): Promise<GameV
     volatility: game.volatility,
     eventIntensity: game.event_intensity,
     benchmarkTicker: game.benchmark_ticker,
+    maxPositionPct: n(game.max_position_pct),
     dataSource: game.data_source,
     dataNote: game.data_note,
     aiMode: game.ai_mode,
@@ -774,6 +774,7 @@ export async function getGameView(viewer: Viewer, gameId: string): Promise<GameV
               high: n(row.high),
               low: n(row.low),
               close: n(row.close),
+              volume: n(row.volume),
             })),
         };
       }),
@@ -787,6 +788,7 @@ export async function getGameView(viewer: Viewer, gameId: string): Promise<GameV
       sentiment: event.sentiment ?? "mixed",
       durationSessions: event.duration_sessions ?? 1,
       magnitude: n(event.magnitude),
+      exposures: typeof event.exposures === "string" ? JSON.parse(event.exposures) : event.exposures ?? [],
     })),
     macro,
     fundamentals: fundamentals.map((row) => ({
@@ -1429,6 +1431,23 @@ export async function loadBook(portfolioId: string, prices: Record<string, numbe
     positions: publicPositions,
     reconstructed,
   };
+}
+
+async function refreshPlayerEquity(gameId: string, sessionId: string, portfolioId: string): Promise<void> {
+  const game = (await sql<GameRow>(`select * from games where id = $1`, [gameId]))[0];
+  const prices = await sql<{ ticker: string; close: string }>(
+    `select ticker, close from market_prices where session_id = $1`,
+    [sessionId],
+  );
+  const priceMap = Object.fromEntries(prices.map((row) => [row.ticker, n(row.close)]));
+  const session = (await sql<{ session_index: number }>(`select session_index from market_sessions where id = $1`, [sessionId]))[0];
+  const book = await loadBook(portfolioId, priceMap, n(game.starting_capital));
+  await sql(
+    `insert into equity_points (game_id, portfolio_id, session_id, session_index, equity)
+     values ($1,$2,$3,$4,$5)
+     on conflict (portfolio_id, session_id) do update set equity = excluded.equity`,
+    [gameId, portfolioId, sessionId, session.session_index, book.equity],
+  );
 }
 
 async function refreshEquity(gameId: string, sessionId: string): Promise<void> {

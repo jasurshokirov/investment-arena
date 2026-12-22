@@ -102,7 +102,7 @@ export function decideSamDeterministic(context: SamContext): SamDecision {
       chosen.length === 0
         ? "SAM held cash and existing positions. No order cleared the research and risk screen."
         : `SAM submitted ${chosen.length} market order${chosen.length === 1 ? "" : "s"}: ${traded}.`,
-    marketConditions: "SAM used only the current session prices, news, and simulated fundamentals.",
+    marketConditions: "SAM used only the current session prices, news, and company fundamentals.",
     bullCase: lead ? [`${lead.ticker} currently ranks highest on the public research screen.`] : ["No name currently clears the buy screen."],
     bearCase: ["A negative event or valuation compression can reverse the current ranking."],
     portfolioImplications: `Cash is ${(cashWeight * 100).toFixed(1)}% of equity before these orders.`,
