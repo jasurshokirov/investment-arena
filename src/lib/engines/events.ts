@@ -14,7 +14,7 @@ export type GeneratedEvent = {
   durationSessions: number;
 };
 
-const TEMPLATES: Record<string, { headline: string; summary: string; sector?: string; sign: number; category?: string; duration?: number }[]> = {
+export const TEMPLATES: Record<string, { headline: string; summary: string; sector?: string; sign: number; category?: string; duration?: number }[]> = {
   "ai-boom": [
     {
       headline: "Cloud providers lift AI infrastructure spending plans",
@@ -153,12 +153,15 @@ const TEMPLATES: Record<string, { headline: string; summary: string; sector?: st
   ],
 };
 
+export const CURRENT_GENERATOR_VERSION = 2;
+
 export function generateModelEvents(input: {
   seed: string;
   sessionIndex: number;
   scenarioId: string;
   assets: UniverseAsset[];
   intensity: "low" | "medium" | "high";
+  generatorVersion?: number;
 }): GeneratedEvent[] {
   const rand = sessionRng(input.seed, input.sessionIndex, "events");
   const templates = TEMPLATES[input.scenarioId] ?? TEMPLATES["custom-hybrid"];
@@ -172,7 +175,10 @@ export function generateModelEvents(input: {
     const pool = unused.length > 0 ? unused : templates;
     const template = pool[Math.floor(rand() * pool.length)];
     used.add(template.headline);
-    const magnitude = (0.008 + rand() * 0.018) * template.sign * (rand() > 0.25 ? 1 : -0.4);
+    const size = 0.008 + rand() * 0.018;
+    const flip = rand() > 0.25 ? 1 : -0.4;
+    const version = input.generatorVersion ?? CURRENT_GENERATOR_VERSION;
+    const magnitude = version >= 2 ? size * template.sign : size * template.sign * flip;
     const exposures = input.assets.map((asset) => {
       let exposure = 0.15;
       if (template.sector && asset.sector === template.sector) exposure = 0.85;

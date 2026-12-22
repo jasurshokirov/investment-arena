@@ -43,5 +43,5 @@ export function PriceChart({ bars }: { bars: Bar[] }) {
     return () => chart.remove();
   }, [bars]);
 
-  return <div ref={ref} className="h-64 w-full md:h-80" />;
+  return <div ref={ref} className="h-64 w-full md:h-80" role="img" aria-label="Price chart for the selected ticker" />;
 }

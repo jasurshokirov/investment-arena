@@ -80,6 +80,7 @@ export function Lobby() {
       </header>
 
       {loading ? <p className="text-sm text-muted-foreground">Loading your desk…</p> : null}
+      {!loading && games.length === 0 ? <p className="text-sm text-muted-foreground">No competitions yet. Start one from a scenario below.</p> : null}
       {error ? <p className="text-sm text-rose-400">{error}</p> : null}
 
       {active ? (

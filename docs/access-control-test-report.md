@@ -6,7 +6,7 @@ Date: 22 December 2026
 
 **NOT READY** for production cutover.
 
-The branch implements Google sign-in, verified-email checks, pending approval, owner actions, and server-side API protection. Local tests passed. Live Google sign-in, owner email delivery, Preview, and Production were not completed because the required Google OAuth, owner email, and Resend credentials are not configured yet. The current production site still uses the invite gate.
+The branch implements Google sign-in, verified-email checks, pending approval, owner actions, and server-side API protection. Production now uses Google sign-in and owner approval. The invite gate is no longer the production access path. Live checks still needed: a second Google account for pending approval, and confirmation that owner notification email is delivered.
 
 ## Automated checks
 

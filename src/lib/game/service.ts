@@ -4,7 +4,7 @@ import { marketBriefSchema, samDecisionSchema, type SamDecision } from "../ai/sc
 import { sql, withTransaction } from "../db";
 import { convertPrice, loadStartingQuotes } from "../data/quotes";
 import { addTradingDays, todayUtc, tradingDaysInclusive } from "../engines/calendar";
-import { generateModelEvents, type GeneratedEvent } from "../engines/events";
+import { CURRENT_GENERATOR_VERSION, generateModelEvents, type GeneratedEvent } from "../engines/events";
 import { openingBars, simulateSessionPrices } from "../engines/pricing";
 import { analyzePlayer } from "../engines/analysis";
 import { decideJas } from "../engines/jas";
@@ -114,6 +114,7 @@ export async function createGame(viewer: Viewer, input: CreateGameInput): Promis
     scenarioId: input.scenario,
     assets,
     intensity: input.eventIntensity,
+    generatorVersion: CURRENT_GENERATOR_VERSION,
   });
   const bars = openingBars(
     [...assets, assetOrGeneric(benchmark)],
@@ -126,8 +127,8 @@ export async function createGame(viewer: Viewer, input: CreateGameInput): Promis
       `insert into games (
         id, owner_sub, owner_stage, name, status, scenario, base_currency, starting_capital,
         start_date, end_date, current_session_index, volatility, event_intensity, market_conditions_mode,
-        benchmark_ticker, max_position_pct, allow_fractional, seed, fx_rate, data_source, data_as_of, data_note, ai_mode
-      ) values ($1,$2,$3,$4,'active',$5,$6,$7,$8,$9,0,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
+        benchmark_ticker, max_position_pct, allow_fractional, seed, fx_rate, data_source, data_as_of, data_note, ai_mode, generator_version
+      ) values ($1,$2,$3,$4,'active',$5,$6,$7,$8,$9,0,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
       [
         gameId,
         viewer.sub,
@@ -150,6 +151,7 @@ export async function createGame(viewer: Viewer, input: CreateGameInput): Promis
         bundle.asOf,
         bundle.note,
         aiConfigured() ? "openrouter-or-local" : "deterministic-fallback",
+        CURRENT_GENERATOR_VERSION,
       ],
     );
 
@@ -370,6 +372,7 @@ export async function advanceGame(viewer: Viewer, gameId: string, fromSessionInd
       scenarioId: game.scenario,
       assets: universe.filter((asset) => playable.has(asset.ticker)),
       intensity: game.event_intensity as "low" | "medium" | "high",
+      generatorVersion: game.generator_version ?? 1,
     });
     let marketBias: number | undefined;
     let macroSummary = `${getScenario(game.scenario).description} Session ${nextIndex + 1} is a fictional continuation of the anchored starting market.`;
@@ -936,7 +939,7 @@ async function runRivalTurn(gameId: string, sessionId: string, participant: "sam
   }
 }
 
-async function runClaimedRivalTurn(
+export async function runClaimedRivalTurn(
   gameId: string,
   sessionId: string,
   participant: "sam" | "jas",
@@ -1053,13 +1056,20 @@ async function runClaimedRivalTurn(
   }
 
   const executed: string[] = [];
+  const filledOrders: { orderId: string; ticker: string; side: "buy" | "sell"; quantity: number; requestedQuantity: number }[] = [];
+  const rejectedOrders: { ticker: string; side: string; reason: string }[] = [];
   for (const order of decision.orders) {
     if (order.side === "hold") continue;
     const ticker = normalizeTicker(order.ticker);
     if (!ticker || priceMap[ticker] == null || ticker === game.benchmark_ticker && !fundamentals.some((row) => row.ticker === ticker)) {
+      rejectedOrders.push({ ticker: order.ticker, side: order.side, reason: "No tradable session price is available." });
       continue;
     }
-    if (!fundamentals.some((row) => row.ticker === ticker) && ticker === game.benchmark_ticker) continue;
+    if (!fundamentals.some((row) => row.ticker === ticker) && ticker === game.benchmark_ticker) {
+      rejectedOrders.push({ ticker, side: order.side, reason: "The benchmark is not tradable in this competition." });
+      continue;
+    }
+    let requestedQuantity = 0;
     try {
       const latest = await loadBook(portfolio.id, priceMap, n(game.starting_capital));
       let quantity = 0;
@@ -1068,14 +1078,22 @@ async function runClaimedRivalTurn(
         const currentWeight = (latest.positions.find((position) => position.ticker === ticker)?.weight ?? 0) * 100;
         const allowed = Math.max(0, cap - currentWeight);
         const allocation = Math.min(order.allocationPct, allowed);
-        if (participant === "jas" && latest.equity > 0 && latest.cash / latest.equity < 0.12 && allocation < 3) continue;
+        if (participant === "jas" && latest.equity > 0 && latest.cash / latest.equity < 0.12 && allocation < 3) {
+          rejectedOrders.push({ ticker, side: order.side, reason: "JAS cash floor blocked a small add." });
+          continue;
+        }
         const budget = latest.equity * (allocation / 100);
         quantity = budget / priceMap[ticker];
+        requestedQuantity = (latest.equity * (order.allocationPct / 100)) / priceMap[ticker];
       } else {
         const held = latest.positions.find((position) => position.ticker === ticker)?.quantity ?? 0;
         quantity = held * Math.min(1, order.allocationPct / 100 || 1);
+        requestedQuantity = held * Math.min(1, order.allocationPct / 100 || 1);
       }
-      if (quantity <= 0) continue;
+      if (quantity <= 0) {
+        rejectedOrders.push({ ticker, side: order.side, reason: "The order quantity was zero after risk limits." });
+        continue;
+      }
       const orderId = await executePortfolioOrder({
         game,
         sessionId,
@@ -1084,11 +1102,50 @@ async function runClaimedRivalTurn(
         side: order.side,
         quantity,
       });
+      const fill = await sql<{ quantity: string }>(`select quantity from executions where order_id = $1`, [orderId]);
       executed.push(orderId);
-    } catch {
-      // Risk and cash checks reject unsafe SAM orders. The decision record still stores the attempt.
+      filledOrders.push({
+        orderId,
+        ticker,
+        side: order.side,
+        quantity: n(fill[0]?.quantity ?? quantity),
+        requestedQuantity: requestedQuantity || quantity,
+      });
+    } catch (error) {
+      rejectedOrders.push({
+        ticker,
+        side: order.side,
+        reason: error instanceof Error ? error.message : "The order was rejected.",
+      });
     }
   }
+
+  const filledText = filledOrders
+    .map((order) => {
+      const partial = order.requestedQuantity > 0 && order.quantity + 1e-8 < order.requestedQuantity;
+      return `${partial ? "partial " : ""}${order.side} ${order.ticker}`;
+    })
+    .join(", ");
+  const storedDecision = {
+    ...decision,
+    orders: filledOrders.map((order) => ({
+      ticker: order.ticker,
+      side: order.side,
+      allocationPct: decision.orders.find((row) => row.ticker === order.ticker && row.side === order.side)?.allocationPct ?? 0,
+      orderType: "market" as const,
+      orderId: order.orderId,
+      quantity: order.quantity,
+      partial: order.requestedQuantity > 0 && order.quantity + 1e-8 < order.requestedQuantity,
+    })),
+    rejectedOrders,
+    filledOrders,
+    thesis: filledOrders.length
+      ? `${participant === "jas" ? "JAS CORP" : "SAM"} filled ${filledText}.`
+      : `${participant === "jas" ? "JAS CORP" : "SAM"} held cash and existing positions. No attempted order filled.`,
+    summary: filledOrders.length
+      ? `${participant === "jas" ? "JAS CORP" : "SAM"} filled ${filledOrders.length} order${filledOrders.length === 1 ? "" : "s"}: ${filledText}.`
+      : `${participant === "jas" ? "JAS CORP" : "SAM"} held. No attempted order filled.`,
+  };
 
   await sql(
     `insert into ai_decisions (id, game_id, portfolio_id, session_id, model, input_state_id, decision, confidence, thesis, risk_assessment, executed_order_ids)
@@ -1100,16 +1157,16 @@ async function runClaimedRivalTurn(
       sessionId,
       model,
       sessionId,
-      JSON.stringify(decision),
+      JSON.stringify(storedDecision),
       decision.confidence,
-      decision.thesis,
+      storedDecision.thesis,
       decision.risks.join("; "),
       JSON.stringify(executed),
     ],
   );
 }
 
-async function executePortfolioOrder(input: {
+export async function executePortfolioOrder(input: {
   game: GameRow;
   sessionId: string;
   portfolioId: string;
@@ -1129,6 +1186,7 @@ async function executePortfolioOrder(input: {
       `select amount from cash_balances where portfolio_id = $1 for update`,
       [input.portfolioId],
     );
+    await tx.query(`select ticker, quantity from positions where portfolio_id = $1 for update`, [input.portfolioId]);
     if (input.clientOrderId) {
       const existingClient = await tx.query<{ id: string }>(
         `select id from orders where portfolio_id = $1 and client_order_id = $2 limit 1`,
@@ -1292,7 +1350,7 @@ async function estimateEquity(
   return equity;
 }
 
-async function loadBook(portfolioId: string, prices: Record<string, number>, startingCapital: number) {
+export async function loadBook(portfolioId: string, prices: Record<string, number>, startingCapital: number) {
   const cashRow = await sql<{ amount: string }>(`select amount from cash_balances where portfolio_id = $1`, [portfolioId]);
   const positions = await sql<{ ticker: string; quantity: string; average_cost: string; name: string }>(
     `select p.ticker, p.quantity, p.average_cost, coalesce(a.name, p.ticker) as name
@@ -1317,6 +1375,23 @@ async function loadBook(portfolioId: string, prices: Record<string, number>, sta
     })),
   );
   const cash = n(reconstructed.cash);
+  if (!cashRow[0] || Math.abs(cash - n(cashRow[0].amount)) > 0.02) {
+    throw new Error(`Portfolio ${portfolioId} cash does not reconcile with the ledger.`);
+  }
+  for (const position of positions) {
+    const ledgerQty = n(reconstructed.positions[position.ticker] ?? 0);
+    if (Math.abs(n(position.quantity) - ledgerQty) > 1e-6) {
+      throw new Error(`Portfolio ${portfolioId} positions do not reconcile with the ledger.`);
+    }
+  }
+  for (const [ticker, quantity] of Object.entries(reconstructed.positions)) {
+    if (Math.abs(n(quantity)) <= 1e-8) continue;
+    const held = positions.find((position) => position.ticker === ticker);
+    if (!held || Math.abs(n(held.quantity) - n(quantity)) > 1e-6) {
+      throw new Error(`Portfolio ${portfolioId} positions do not reconcile with the ledger.`);
+    }
+  }
+  const priced = await withFallbackPrices(portfolioId, prices, positions.map((position) => position.ticker));
   const marked = markToMarket(
     cash,
     positions.map((position) => ({
@@ -1324,11 +1399,11 @@ async function loadBook(portfolioId: string, prices: Record<string, number>, sta
       quantity: position.quantity,
       averageCost: position.average_cost,
     })),
-    prices,
+    priced,
   );
   const equity = n(marked.equity);
   const publicPositions: PublicPosition[] = positions.map((position) => {
-    const price = prices[position.ticker] ?? 0;
+    const price = priced[position.ticker];
     const quantity = n(position.quantity);
     const marketValue = quantity * price;
     const cost = quantity * n(position.average_cost);
@@ -1345,7 +1420,6 @@ async function loadBook(portfolioId: string, prices: Record<string, number>, sta
     };
   });
   void startingCapital;
-  void cashRow;
   return {
     cash,
     equity,
@@ -1625,6 +1699,7 @@ type GameRow = {
   max_position_pct: string;
   allow_fractional: boolean;
   seed: string;
+  generator_version?: number;
   data_source: string;
   data_note: string;
   ai_mode: string;
@@ -1665,13 +1740,47 @@ async function portfolioByParticipantOptional(gameId: string, participant: strin
   return rows[0] ?? null;
 }
 
+async function withFallbackPrices(portfolioId: string, prices: Record<string, number>, tickers: string[]) {
+  const next = { ...prices };
+  const missing = tickers.filter((ticker) => next[ticker] == null);
+  if (missing.length === 0) return next;
+  const portfolio = (await sql<{ game_id: string }>(`select game_id from portfolios where id = $1`, [portfolioId]))[0];
+  if (!portfolio) throw new Error(`Portfolio ${portfolioId} was not found.`);
+  for (const ticker of missing) {
+    const row = (
+      await sql<{ close: string }>(
+        `select p.close from market_prices p
+         join market_sessions s on s.id = p.session_id
+         where p.game_id = $1 and p.ticker = $2
+         order by s.session_index desc limit 1`,
+        [portfolio.game_id, ticker],
+      )
+    )[0];
+    if (!row) throw new Error(`Portfolio ${portfolioId} has no recorded price for ${ticker}.`);
+    console.error(`Portfolio ${portfolioId} used the last recorded price for ${ticker}.`);
+    next[ticker] = n(row.close);
+  }
+  return next;
+}
+
+export function matchRivalFill<T extends { id: string; ticker: string; side: string }>(
+  order: { ticker: string; side: string; orderId?: string },
+  remaining: T[],
+): T | null {
+  const index = remaining.findIndex((row) =>
+    order.orderId ? row.id === order.orderId && row.ticker === order.ticker && row.side === order.side : row.ticker === order.ticker && row.side === order.side,
+  );
+  if (index < 0) return null;
+  return remaining.splice(index, 1)[0];
+}
+
 async function rivalActions(
   gameId: string,
   sessionId: string,
   portfolioId: string,
   participant: string,
   positions: PublicPosition[],
-  orders: { ticker: string; side: string; quantity: string; status: string; participant: string; session_id: string }[],
+  orders: { id: string; ticker: string; side: string; quantity: string; status: string; participant: string; session_id: string }[],
 ): Promise<SamAction[]> {
   const decisions = await sql<{ id: string; decision: SamDecision | string }>(
     `select id, decision from ai_decisions where game_id = $1 and session_id = $2 and portfolio_id = $3 order by created_at`,
@@ -1681,10 +1790,12 @@ async function rivalActions(
   const actions: SamAction[] = [];
   for (const decisionRow of decisions) {
     const decision = typeof decisionRow.decision === "string" ? JSON.parse(decisionRow.decision) : decisionRow.decision;
+    const remaining = [...fills];
     let filled = 0;
     for (const order of decision.orders ?? []) {
       if (order.side === "hold") continue;
-      const fill = fills.find((row) => row.ticker === order.ticker && row.side === order.side);
+      const orderId = "orderId" in order ? String((order as { orderId?: string }).orderId ?? "") : "";
+      const fill = matchRivalFill({ ticker: order.ticker, side: order.side, orderId: orderId || undefined }, remaining);
       if (!fill) continue;
       filled += 1;
       const position = positions.find((row) => row.ticker === order.ticker);

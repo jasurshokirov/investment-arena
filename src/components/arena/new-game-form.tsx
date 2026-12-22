@@ -134,6 +134,7 @@ export function NewGameForm() {
             <button
               key={item.id}
               type="button"
+              aria-label={`Choose ${item.name}`}
               onClick={() => applyScenario(item.id)}
               className={`rounded-lg border px-3 py-3 text-left ${scenarioId === item.id ? "border-primary bg-primary/10" : "border-border"}`}
             >
@@ -169,6 +170,7 @@ export function NewGameForm() {
               <button
                 key={ticker}
                 type="button"
+                aria-label={`Remove ${ticker}`}
                 className="rounded-full bg-secondary px-3 py-1 text-xs"
                 onClick={() => setTickers((current) => current.filter((item) => item !== ticker))}
               >
@@ -176,13 +178,14 @@ export function NewGameForm() {
               </button>
             ))}
           </div>
-          <Input value={query} onChange={(event) => search(event.target.value)} placeholder="Search a ticker or company" />
+          <Input aria-label="Search a ticker or company" value={query} onChange={(event) => search(event.target.value)} placeholder="Search a ticker or company" />
           {results.length > 0 ? (
             <div className="grid gap-1">
               {results.map((row) => (
                 <button
                   key={row.ticker}
                   type="button"
+                  aria-label={`Add ${row.ticker}`}
                   className="rounded-md px-2 py-1 text-left text-sm hover:bg-accent"
                   onClick={() => {
                     setTickers((current) => (current.includes(row.ticker) || current.length >= 16 ? current : [...current, row.ticker]));
@@ -206,13 +209,14 @@ export function NewGameForm() {
           </CardHeader>
           <CardContent className="grid gap-4 md:grid-cols-2">
             <Field label="Game name">
-              <Input value={name} onChange={(event) => setName(event.target.value)} />
+              <Input aria-label="Game name" value={name} onChange={(event) => setName(event.target.value)} />
             </Field>
             <Field label="Starting capital">
-              <Input type="number" value={capital} onChange={(event) => setCapital(Number(event.target.value))} />
+              <Input aria-label="Starting capital" type="number" value={capital} onChange={(event) => setCapital(Number(event.target.value))} />
             </Field>
             <Field label="Currency">
               <select
+                aria-label="Currency"
                 className="h-8 rounded-lg border border-input bg-transparent px-2"
                 value={currency}
                 onChange={(event) => {
@@ -226,33 +230,33 @@ export function NewGameForm() {
               </select>
             </Field>
             <Field label="Start date">
-              <Input type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} />
+              <Input aria-label="Start date" type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} />
             </Field>
             <Field label="Trading sessions">
-              <Input type="number" min={3} max={40} value={sessions} onChange={(event) => setSessions(Number(event.target.value))} />
+              <Input aria-label="Trading sessions" type="number" min={3} max={40} value={sessions} onChange={(event) => setSessions(Number(event.target.value))} />
             </Field>
             <Field label="Volatility">
-              <select className="h-8 rounded-lg border border-input bg-transparent px-2" value={volatility} onChange={(event) => setVolatility(event.target.value as "low" | "medium" | "high")}>
+              <select aria-label="Volatility" className="h-8 rounded-lg border border-input bg-transparent px-2" value={volatility} onChange={(event) => setVolatility(event.target.value as "low" | "medium" | "high")}>
                 <option value="low">Low</option>
                 <option value="medium">Medium</option>
                 <option value="high">High</option>
               </select>
             </Field>
             <Field label="Event intensity">
-              <select className="h-8 rounded-lg border border-input bg-transparent px-2" value={eventIntensity} onChange={(event) => setEventIntensity(event.target.value as "low" | "medium" | "high")}>
+              <select aria-label="Event intensity" className="h-8 rounded-lg border border-input bg-transparent px-2" value={eventIntensity} onChange={(event) => setEventIntensity(event.target.value as "low" | "medium" | "high")}>
                 <option value="low">Low</option>
                 <option value="medium">Medium</option>
                 <option value="high">High</option>
               </select>
             </Field>
             <Field label="Market conditions">
-              <select className="h-8 rounded-lg border border-input bg-transparent px-2" value={conditions} onChange={(event) => setConditions(event.target.value as "ai" | "manual")}>
+              <select aria-label="Market conditions" className="h-8 rounded-lg border border-input bg-transparent px-2" value={conditions} onChange={(event) => setConditions(event.target.value as "ai" | "manual")}>
                 <option value="ai">AI-generated, with model fallback</option>
                 <option value="manual">Scenario model only</option>
               </select>
             </Field>
             <Field label="Benchmark">
-              <select className="h-8 rounded-lg border border-input bg-transparent px-2" value={benchmark} onChange={(event) => setBenchmark(event.target.value)}>
+              <select aria-label="Benchmark" className="h-8 rounded-lg border border-input bg-transparent px-2" value={benchmark} onChange={(event) => setBenchmark(event.target.value)}>
                 {BENCHMARKS.map((item) => (
                   <option key={item.ticker} value={item.ticker}>
                     {item.label}
@@ -261,7 +265,7 @@ export function NewGameForm() {
               </select>
             </Field>
             <Field label="Max position %">
-              <Input type="number" value={maxPosition} onChange={(event) => setMaxPosition(Number(event.target.value))} />
+              <Input aria-label="Max position percent" type="number" value={maxPosition} onChange={(event) => setMaxPosition(Number(event.target.value))} />
             </Field>
             <div className="flex items-center justify-between rounded-lg border border-border px-3 py-2">
               <Label>Fractional shares</Label>

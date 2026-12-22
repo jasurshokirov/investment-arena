@@ -198,7 +198,9 @@ export function markToMarket(
   let unrealized = D(0);
   for (const position of positions) {
     const px = prices[position.ticker];
-    if (px === undefined) continue;
+    if (px === undefined) {
+      throw new Error(`No price is available for ${position.ticker}.`);
+    }
     const value = D(position.quantity).mul(px);
     marketValue = marketValue.plus(value);
     unrealized = unrealized.plus(value.minus(D(position.quantity).mul(position.averageCost)));

@@ -22,7 +22,8 @@ export default async function RejectedPage() {
               Signing in again will not reopen the simulator. Contact the Arena owner if you want the decision reviewed.
             </CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="space-y-3">
+            {access.rejectionReason ? <p className="text-sm">Reason: {access.rejectionReason}</p> : null}
             <SignOutButton />
           </CardContent>
         </Card>

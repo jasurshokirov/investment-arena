@@ -12,6 +12,9 @@ export function inviteCode(): string | null {
 
 export function guestMode(): boolean {
   // Grok Build supplies its own viewer, even if the underlying host is Vercel.
+  if (process.env.CURSOR_APP_ID?.trim() && process.env.VERCEL_ENV === "production") {
+    throw new Error("CURSOR_APP_ID cannot be set when VERCEL_ENV is production.");
+  }
   if (process.env.CURSOR_APP_ID?.trim()) return false;
   return process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL || process.env.ARENA_INVITE_TOKEN);
 }

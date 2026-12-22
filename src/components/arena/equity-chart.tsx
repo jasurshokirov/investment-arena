@@ -35,5 +35,5 @@ export function EquityChart({ points }: { points: Point[] }) {
     return () => chart.remove();
   }, [points]);
 
-  return <div ref={ref} className="h-56 w-full md:h-72" />;
+  return <div ref={ref} className="h-56 w-full md:h-72" role="img" aria-label="Equity chart for you, SAM Ltd., JAS CORP, and the benchmark" />;
 }

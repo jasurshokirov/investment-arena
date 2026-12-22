@@ -58,8 +58,6 @@ The public site is `https://YOUR-PRODUCTION-DOMAIN`. Visitors can read the landi
 
 A new Neon database starts empty. Neither the local `.pglite/` games nor existing games from the Grok Build app are copied by deploying. The Grok Build version still uses its own sign-in and database. Existing Vercel guest games are not reassigned to Google accounts automatically.
 
-A new Neon database starts empty. Neither the local `.pglite/` games nor existing games from the Grok Build app are copied by deploying. The Grok Build version still uses its own sign-in and database.
-
 ## Tests
 
 ```bash

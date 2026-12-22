@@ -188,9 +188,6 @@ export function GameShell({ children }: { children: React.ReactNode }) {
                     </div>
                   </div>
                   <Button variant="outline" nativeButton={false} render={<Link href="/" />}>
-                    Main Menu
-                  </Button>
-                  <Button variant="outline" nativeButton={false} render={<Link href="/" />}>
                     Exit desk
                   </Button>
                   <Button variant="outline" disabled={busy} onClick={() => setConfirmNew(true)}>
@@ -208,7 +205,7 @@ export function GameShell({ children }: { children: React.ReactNode }) {
                 </div>
               ) : null}
             </div>
-            <nav className="hidden gap-1 md:flex">
+            <nav className="hidden gap-1 md:flex" aria-label="Competition sections">
               {NAV.map((item) => {
                 const href = `/games/${gameId}${item.href}`;
                 const active = pathname === href;
@@ -246,7 +243,7 @@ export function GameShell({ children }: { children: React.ReactNode }) {
           {children}
         </div>
 
-        <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t border-border bg-background pb-[env(safe-area-inset-bottom)] md:hidden">
+        <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t border-border bg-background pb-[env(safe-area-inset-bottom)] md:hidden" aria-label="Competition sections">
           {NAV.map((item) => {
             const href = `/games/${gameId}${item.href}`;
             const active = pathname === href;
@@ -264,7 +261,7 @@ export function GameShell({ children }: { children: React.ReactNode }) {
           <DialogHeader>
             <DialogTitle>Start a new competition?</DialogTitle>
             <DialogDescription>
-              This ends the current competition and saves the final score against SAM Ltd. and JAS CORP. Main Menu and Exit desk leave the competition open so you can return to it.
+              This ends the current competition and saves the final score against SAM Ltd. and JAS CORP. Exit desk leaves the competition open so you can return to it.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

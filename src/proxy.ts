@@ -4,6 +4,9 @@ import type { NextRequest } from "next/server";
 const PUBLIC_PATHS = new Set(["/", "/privacy", "/terms", "/login"]);
 
 export function proxy(request: NextRequest) {
+  if (process.env.CURSOR_APP_ID?.trim() && process.env.VERCEL_ENV === "production") {
+    throw new Error("CURSOR_APP_ID cannot be set when VERCEL_ENV is production.");
+  }
   const { pathname } = request.nextUrl;
   if (
     PUBLIC_PATHS.has(pathname) ||

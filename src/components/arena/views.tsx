@@ -106,6 +106,7 @@ export function MarketsView() {
             <button
               key={row.ticker}
               type="button"
+              aria-label={`Show ${row.ticker} price chart`}
               onClick={() => setSelected(row.ticker)}
               className="flex w-full items-center justify-between rounded-md px-2 py-2 text-left hover:bg-accent"
             >
@@ -147,6 +148,7 @@ export function NewsView() {
           <CardDescription>{String(game.macro.summary ?? "")}</CardDescription>
         </CardHeader>
       </Card>
+      {game.events.length === 0 ? <p className="text-sm text-muted-foreground">No session headlines.</p> : null}
       {game.events.map((event) => (
         <Card key={event.id}>
           <CardHeader>
@@ -219,7 +221,7 @@ export function TradingView() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          <select className="h-8 w-full rounded-lg border border-input bg-transparent px-2" value={current} onChange={(event) => setTicker(event.target.value)}>
+          <select aria-label="Ticker" className="h-8 w-full rounded-lg border border-input bg-transparent px-2" value={current} onChange={(event) => setTicker(event.target.value)}>
             {tradable.map((row) => (
               <option key={row.ticker} value={row.ticker}>
                 {row.ticker} · {formatMoney(row.close, game.baseCurrency)}
@@ -234,8 +236,8 @@ export function TradingView() {
               Sell
             </Button>
           </div>
-          <Input value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="Quantity, including fractions" />
-          <Input value={notional} onChange={(event) => setNotional(event.target.value)} placeholder={`Or cash amount in ${game.baseCurrency}`} />
+          <Input aria-label="Quantity" value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="Quantity, including fractions" />
+          <Input aria-label="Cash amount" value={notional} onChange={(event) => setNotional(event.target.value)} placeholder={`Or cash amount in ${game.baseCurrency}`} />
           <Button disabled={busy || game.status !== "active" || !current} onClick={() => setPreview(true)}>
             Preview order
           </Button>
@@ -582,7 +584,7 @@ function HoldingsTable({
   return (
     <div className="space-y-2">
       {positions.map((position) => (
-        <button key={position.ticker} type="button" className="w-full rounded-lg border border-border px-3 py-2 text-left" onClick={() => setOpen(open === position.ticker ? null : position.ticker)}>
+        <button key={position.ticker} type="button" aria-label={`Show ${position.ticker} holding details`} className="w-full rounded-lg border border-border px-3 py-2 text-left" onClick={() => setOpen(open === position.ticker ? null : position.ticker)}>
           <div className="flex items-center justify-between gap-3 text-sm">
             <span className="font-medium">{position.ticker}</span>
             <span>{formatMoney(position.marketValue, currency)}</span>

@@ -19,8 +19,8 @@ export default async function PendingPage() {
           <CardHeader>
             <CardTitle>Your access request has been received.</CardTitle>
             <CardDescription>
-              Your Google account is authenticated, but your Arena access is awaiting owner approval. You will receive an
-              update when your request is reviewed.
+              Your Google account is authenticated, but your Arena access is awaiting owner approval. Check back here after
+              the owner reviews the request. This page does not send email updates.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">

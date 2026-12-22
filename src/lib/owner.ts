@@ -22,7 +22,14 @@ export function googleAuthConfigured(): boolean {
   return Boolean(googleClientId() && googleClientSecret() && process.env.AUTH_SECRET?.trim());
 }
 
+export function assertCursorAppIdAllowed(): void {
+  if (process.env.CURSOR_APP_ID?.trim() && process.env.VERCEL_ENV === "production") {
+    throw new Error("CURSOR_APP_ID cannot be set when VERCEL_ENV is production.");
+  }
+}
+
 export function usesGoogleAccess(): boolean {
+  assertCursorAppIdAllowed();
   if (process.env.CURSOR_APP_ID?.trim()) return false;
   return googleAuthConfigured() || process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL);
 }

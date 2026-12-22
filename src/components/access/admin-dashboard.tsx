@@ -57,6 +57,7 @@ export function AdminDashboard({
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ id: string; action: "suspend" | "revoke"; email: string } | null>(null);
+  const [rejectReason, setRejectReason] = useState<Record<string, string>>({});
 
   async function load() {
     const response = await fetch("/api/admin/access");
@@ -76,14 +77,14 @@ export function AdminDashboard({
     [users],
   );
 
-  async function act(id: string, action: string, confirmed = false) {
+  async function act(id: string, action: string, confirmed = false, reason?: string) {
     setBusyId(id);
     setError(null);
     try {
       const response = await fetch(`/api/admin/access/${id}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action, confirm: confirmed }),
+        body: JSON.stringify({ action, confirm: confirmed, reason }),
       });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || "Could not update access.");
@@ -135,12 +136,20 @@ export function AdminDashboard({
       </div>
 
       <Section title="Pending requests" description="Approve or reject after reviewing the verified Google account.">
+        {groups.pending.length === 0 ? <p className="text-sm text-muted-foreground">No pending requests.</p> : null}
         {groups.pending.map((user) => (
           <UserRow key={user.request_id} user={user}>
+            <input
+              aria-label={`Rejection reason for ${user.email}`}
+              className="h-8 rounded-lg border border-input bg-transparent px-2 text-sm"
+              placeholder="Optional reason"
+              value={rejectReason[user.request_id] ?? ""}
+              onChange={(event) => setRejectReason((current) => ({ ...current, [user.request_id]: event.target.value }))}
+            />
             <Button disabled={busyId === user.request_id} onClick={() => act(user.request_id, "approve")}>
               Approve
             </Button>
-            <Button variant="outline" disabled={busyId === user.request_id} onClick={() => act(user.request_id, "reject")}>
+            <Button variant="outline" disabled={busyId === user.request_id} onClick={() => act(user.request_id, "reject", false, rejectReason[user.request_id])}>
               Reject
             </Button>
           </UserRow>
@@ -148,6 +157,7 @@ export function AdminDashboard({
       </Section>
 
       <Section title="Approved users" description="Suspend or revoke access. Both actions ask for confirmation.">
+        {groups.approved.length === 0 ? <p className="text-sm text-muted-foreground">No approved users.</p> : null}
         {groups.approved.map((user) => (
           <UserRow key={user.request_id} user={user}>
             <Button
@@ -169,6 +179,7 @@ export function AdminDashboard({
       </Section>
 
       <Section title="Rejected, suspended, and revoked" description="Restore access only with an explicit owner action.">
+        {groups.other.length === 0 ? <p className="text-sm text-muted-foreground">No rejected, suspended, or revoked users.</p> : null}
         {groups.other.map((user) => (
           <UserRow key={user.request_id} user={user}>
             <Button disabled={busyId === user.request_id} onClick={() => act(user.request_id, "restore")}>
@@ -184,6 +195,7 @@ export function AdminDashboard({
           <CardDescription>Every access change is recorded on the server.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-2 text-sm">
+          {audit.length === 0 ? <p className="text-sm text-muted-foreground">No access changes recorded yet.</p> : null}
           {audit.map((row) => (
             <p key={row.id}>
               {new Date(row.created_at).toLocaleString()} · {row.action} · {row.previous_status ?? "none"} → {row.new_status}

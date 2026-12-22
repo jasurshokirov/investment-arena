@@ -1,9 +1,9 @@
 import { listFailedNotifications, notifyOwnerOfRequest } from "@/lib/access-control";
-import { json, rejectCrossSite } from "@/lib/http";
+import { json, requireSameOrigin } from "@/lib/http";
 import { requireOwnerAccess } from "@/lib/session";
 
 export async function POST(request: Request) {
-  const blocked = rejectCrossSite(request);
+  const blocked = requireSameOrigin(request);
   if (blocked) return blocked;
   const owner = await requireOwnerAccess();
   if (owner instanceof Response) return owner;

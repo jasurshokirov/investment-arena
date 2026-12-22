@@ -34,6 +34,23 @@ export function rejectCrossSite(request: Request): Response | null {
   return null;
 }
 
+export function requireSameOrigin(request: Request): Response | null {
+  const blocked = rejectCrossSite(request);
+  if (blocked) return blocked;
+  const site = request.headers.get("sec-fetch-site");
+  if (site === "same-origin" || site === "none") return null;
+  const origin = request.headers.get("origin");
+  const host = request.headers.get("host");
+  if (origin && host) {
+    try {
+      if (new URL(origin).host === host) return null;
+    } catch {
+      return Response.json({ error: "Cross-site requests are not allowed." }, { status: 403 });
+    }
+  }
+  return Response.json({ error: "Same-origin headers are required." }, { status: 403 });
+}
+
 export function json(data: unknown, status = 200): Response {
   return Response.json(data, {
     status,

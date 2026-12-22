@@ -23,6 +23,7 @@ export type AccessUser = {
   lastLoginAt: string | null;
   requestedAt: string;
   reviewedAt: string | null;
+  rejectionReason: string | null;
   isOwner: boolean;
 };
 
@@ -147,10 +148,11 @@ export async function loadAccessUser(userId: string): Promise<AccessUser | null>
       status: string;
       requested_at: string;
       reviewed_at: string | null;
+      rejection_reason: string | null;
     }
   >(
     `select u.id, u.email, u.email_verified, u.display_name, u.image, u.last_login_at,
-            r.id as request_id, r.status, r.requested_at, r.reviewed_at
+            r.id as request_id, r.status, r.requested_at, r.reviewed_at, r.rejection_reason
      from users u
      join access_requests r on r.user_id = u.id
      where u.id = $1`,
@@ -169,6 +171,7 @@ export async function loadAccessUser(userId: string): Promise<AccessUser | null>
     lastLoginAt: row.last_login_at,
     requestedAt: row.requested_at,
     reviewedAt: row.reviewed_at,
+    rejectionReason: row.rejection_reason,
     isOwner: isOwnerEmail(row.email) && row.email_verified,
   };
 }

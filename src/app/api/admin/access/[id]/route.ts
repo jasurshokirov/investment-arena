@@ -1,11 +1,11 @@
 import { applyOwnerAction } from "@/lib/access-control";
 import { isOwnerAction, requiresConfirmation } from "@/lib/access-states";
-import { json, rejectCrossSite } from "@/lib/http";
+import { json, requireSameOrigin } from "@/lib/http";
 import { consumeRateLimit } from "@/lib/rate-limit";
 import { requireOwnerAccess } from "@/lib/session";
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
-  const blocked = rejectCrossSite(request);
+  const blocked = requireSameOrigin(request);
   if (blocked) return blocked;
   const owner = await requireOwnerAccess();
   if (owner instanceof Response) return owner;
