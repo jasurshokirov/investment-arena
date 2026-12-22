@@ -4,7 +4,9 @@ export type ScoreBreakdown = {
   totalReturnPct: number;
   maxDrawdownPct: number;
   riskAdjusted: number;
-  riskMethod: "volatility" | "single-session-fallback" | "none";
+  realizedVolatilityPct: number;
+  downsideDeviationPct: number;
+  riskMethod: "short-horizon-volatility" | "insufficient-history" | "none";
   singleSessionFallback: number | null;
   benchmarkReturnPct: number;
   benchmarkRelativePct: number;
@@ -34,26 +36,45 @@ export function sessionReturns(points: EquityPoint[]): number[] {
   return returns;
 }
 
+function sampleStdev(values: number[]): number {
+  if (values.length < 2) return 0;
+  const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
+  const variance = values.reduce((sum, value) => sum + (mean - value) ** 2, 0) / (values.length - 1);
+  return Math.sqrt(variance);
+}
+
 export function riskMeasure(points: EquityPoint[]): {
   value: number;
-  method: "volatility" | "single-session-fallback" | "none";
+  realizedVolatilityPct: number;
+  downsideDeviationPct: number;
+  method: "short-horizon-volatility" | "insufficient-history" | "none";
   fallback: number | null;
 } {
   const returns = sessionReturns(points);
-  if (returns.length === 0) return { value: 0, method: "none", fallback: null };
+  if (returns.length === 0) {
+    return { value: 0, realizedVolatilityPct: 0, downsideDeviationPct: 0, method: "none", fallback: null };
+  }
   if (returns.length === 1) {
     return {
       value: 0,
-      method: "single-session-fallback",
-      fallback: returns[0] * Math.sqrt(252),
+      realizedVolatilityPct: 0,
+      downsideDeviationPct: 0,
+      method: "insufficient-history",
+      fallback: returns[0],
     };
   }
+  const realizedVolatilityPct = sampleStdev(returns) * 100;
+  const downside = returns.map((value) => Math.min(0, value));
+  const downsideDeviationPct = Math.sqrt(downside.reduce((sum, value) => sum + value ** 2, 0) / returns.length) * 100;
   const mean = returns.reduce((sum, value) => sum + value, 0) / returns.length;
-  const variance =
-    returns.reduce((sum, value) => sum + (mean - value) ** 2, 0) / (returns.length - 1);
-  const stdev = Math.sqrt(variance);
-  if (stdev === 0) return { value: mean === 0 ? 0 : mean > 0 ? 3 : -3, method: "volatility", fallback: null };
-  return { value: (mean / stdev) * Math.sqrt(252), method: "volatility", fallback: null };
+  const ratio = realizedVolatilityPct > 0 ? (mean * 100) / realizedVolatilityPct : mean === 0 ? 0 : mean > 0 ? 3 : -3;
+  return {
+    value: ratio,
+    realizedVolatilityPct,
+    downsideDeviationPct,
+    method: "short-horizon-volatility",
+    fallback: null,
+  };
 }
 
 export function sharpeLike(points: EquityPoint[]): number {
@@ -77,21 +98,25 @@ export function scorePortfolio(input: {
   const benchmarkRelativePct = totalReturnPct - benchmarkReturnPct;
   const drawdown = maxDrawdownPct(input.equityCurve);
   const risk = riskMeasure(input.equityCurve);
-  const riskAdjusted = risk.value;
 
   const returnScore = clampScore(50 + totalReturnPct * 2.5);
-  // Keep the 20% risk weight, but map the Sharpe-like ratio through a bounded curve
-  // so a short losing path cannot collapse the whole risk component to zero.
-  const riskScore = risk.method === "volatility" ? clampScore(50 + 50 * Math.tanh(riskAdjusted / 3)) : 50;
+  // 20% risk weight stays. The component now scores short-horizon realized
+  // volatility and downside deviation. It is not annualized, because a
+  // three-session game does not support a reliable annual volatility estimate.
+  const riskScore =
+    risk.method === "short-horizon-volatility"
+      ? clampScore(100 - risk.realizedVolatilityPct * 6 - risk.downsideDeviationPct * 4)
+      : 50;
   const drawdownScore = clampScore(100 - drawdown * 4);
   const benchmarkScore = clampScore(50 + (totalReturnPct - benchmarkReturnPct) * 2.5);
-  const combined =
-    0.5 * returnScore + 0.2 * riskScore + 0.2 * drawdownScore + 0.1 * benchmarkScore;
+  const combined = 0.5 * returnScore + 0.2 * riskScore + 0.2 * drawdownScore + 0.1 * benchmarkScore;
 
   return {
     totalReturnPct,
     maxDrawdownPct: drawdown,
-    riskAdjusted,
+    riskAdjusted: risk.value,
+    realizedVolatilityPct: risk.realizedVolatilityPct,
+    downsideDeviationPct: risk.downsideDeviationPct,
     riskMethod: risk.method,
     singleSessionFallback: risk.fallback,
     benchmarkReturnPct,

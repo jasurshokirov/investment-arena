@@ -9,8 +9,10 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const { id } = await context.params;
   try {
     const body = (await request.json().catch(() => ({}))) as { fromSessionIndex?: unknown };
-    const fromSessionIndex = typeof body.fromSessionIndex === "number" ? body.fromSessionIndex : undefined;
-    const game = await advanceGame(identity, id, fromSessionIndex);
+    if (typeof body.fromSessionIndex !== "number") {
+      return json({ error: "This advance request is missing the current session index." }, 400);
+    }
+    const game = await advanceGame(identity, id, body.fromSessionIndex);
     return json({ game });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Could not prepare the next session.";

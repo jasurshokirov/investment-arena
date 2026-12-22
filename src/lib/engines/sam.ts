@@ -4,13 +4,14 @@ import type { SamDecision } from "../ai/schemas";
 export type SamContext = {
   cash: number;
   equity: number;
-  positions: { ticker: string; quantity: number; marketValue: number; weight: number; unrealizedPct: number }[];
+  positions: { ticker: string; quantity: number; marketValue: number; weight: number; unrealizedPct: number; averageCost?: number }[];
   prices: Record<string, number>;
   returns: Record<string, number>;
   fundamentals: Fundamentals[];
   events: { headline: string; summary: string; magnitude?: number; exposures: { ticker: string; exposure: number }[] }[];
   sectors: Record<string, string>;
   maxPositionPct: number;
+  priorThesis?: string;
 };
 
 export function decideSamDeterministic(context: SamContext): SamDecision {
@@ -23,17 +24,17 @@ export function decideSamDeterministic(context: SamContext): SamDecision {
     const growth = Math.max(-1, Math.min(1, row.revenueGrowth * 2));
     const quality = Math.max(-1, Math.min(1, row.operatingMargin * 2));
     const revision = row.analystRevision;
-    const momentum = Math.max(-1, Math.min(1, (context.returns[row.ticker] ?? 0) * 8));
+    const momentum = Math.max(-1, Math.min(1, (context.returns[row.ticker] ?? 0) * 10));
     const held = context.positions.find((position) => position.ticker === row.ticker);
-    const stretch = held && held.unrealizedPct > 18 ? -0.25 : 0;
+    const stretch = held && held.unrealizedPct > 12 ? -0.35 : 0;
     const deteriorating = row.analystRevision < -0.04 && row.operatingMargin < 0.1 ? -0.3 : 0;
     const score =
-      valuation * 0.24 +
-      growth * 0.24 +
-      quality * 0.16 +
-      momentum * 0.12 +
-      eventTilt * 0.28 +
-      revision * 0.16 +
+      valuation * 0.12 +
+      growth * 0.16 +
+      quality * 0.1 +
+      momentum * 0.28 +
+      eventTilt * 0.18 +
+      revision * 0.22 +
       stretch +
       deteriorating;
     return { ticker: row.ticker, score, held, eventTilt };
@@ -56,9 +57,14 @@ export function decideSamDeterministic(context: SamContext): SamDecision {
   }
 
   const cashWeight = context.equity > 0 ? context.cash / context.equity : 1;
-  if (cashWeight > 0.12) {
+  const tape = context.fundamentals.length
+    ? context.fundamentals.reduce((sum, row) => sum + (context.returns[row.ticker] ?? 0), 0) / context.fundamentals.length
+    : 0;
+  const riskOff = tape < -0.02;
+  if (cashWeight > 0.12 && !riskOff) {
     for (const row of scores.slice(0, 3)) {
-      if (row.score < 0.12 || row.eventTilt < -0.4) continue;
+      if (row.score < 0.16 || row.eventTilt < -0.4) continue;
+      if ((context.returns[row.ticker] ?? 0) < -0.01) continue;
       if (orders.some((order) => order.ticker === row.ticker)) continue;
       const currentWeight = (row.held?.weight ?? 0) * 100;
       const target = Math.min(context.maxPositionPct, 18);
@@ -81,8 +87,8 @@ export function decideSamDeterministic(context: SamContext): SamDecision {
   return {
     orders: chosen,
     thesis: chosen.length
-      ? `SAM is acting on ${traded} after ranking valuation, growth, quality, and the signed event tape. Current holdings: ${held}.`
-      : `SAM is holding ${held} because no new order cleared its research and risk screen.`,
+      ? `SAM is acting on ${traded} as a momentum and revision desk. Current holdings: ${held}.${context.priorThesis ? ` Previous thesis: ${context.priorThesis}` : ""}`
+      : `SAM is holding ${held} because momentum, revisions, or the current tape do not justify a new order.${riskOff ? " The shared tape is weak, so SAM is keeping cash." : ""}`,
     evidence: [
       "Public session news and company developments only",
       "Current portfolio weights and cash",

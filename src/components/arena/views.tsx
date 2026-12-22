@@ -17,9 +17,12 @@ export function DashboardView() {
     <div className="grid gap-4">
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat label="Total equity" value={formatMoney(game.equity, game.baseCurrency)} />
+        <Stat label="Starting capital" value={formatMoney(game.startingCapital, game.baseCurrency)} />
         <Stat label="Available cash" value={formatMoney(game.cash, game.baseCurrency)} />
         <Stat label="Invested capital" value={formatMoney(game.invested, game.baseCurrency)} />
         <Stat label="Holdings" value={String(game.holdingsCount)} />
+        <Stat label="Session" value={`${game.sessionIndex + 1} of ${game.sessionCount}`} hint={`${Math.max(0, game.sessionCount - game.sessionIndex - 1)} remaining`} />
+        <Stat label="Drawdown" value={formatPct(-drawdownFromCurve(game.equityCurve.map((point) => point.player)))} />
         <Stat label="Unrealized P/L" value={formatMoney(game.unrealizedPnl, game.baseCurrency)} tone={game.unrealizedPnl} />
         <Stat label="Realized P/L" value={formatMoney(game.realizedPnl, game.baseCurrency)} tone={game.realizedPnl} />
         <Stat label="Today" value={formatMoney(game.dailyPnl, game.baseCurrency)} tone={game.dailyPnl} />
@@ -243,7 +246,9 @@ export function TradingView() {
                 {notional && !quantity ? ` for ${notional} ${game.baseCurrency}` : ""}
               </p>
               <p className="text-muted-foreground">Market order. Slippage is 0.05%. Fees are zero. Confirm to send it once.</p>
-              <p>Estimated fill value {formatMoney(estimatedValue, game.baseCurrency)}</p>
+              <p>Reference price {selected ? formatMoney(selected.close, game.baseCurrency) : "—"}</p>
+              <p>Estimated fill value {formatMoney(estimatedValue, game.baseCurrency)}. This is an estimate. The ledger uses the execution price.</p>
+              <p>Estimated slippage {formatMoney(Math.abs(estimatedValue - estimatedQty * (selected?.close ?? 0)), game.baseCurrency)}. Fees are zero.</p>
               <p>Estimated cash after fill {formatMoney(estimatedCash, game.baseCurrency)}</p>
               <div className="mt-2 flex gap-2">
                 <Button variant="outline" onClick={() => setPreview(false)}>
@@ -459,7 +464,10 @@ export function ResultsView() {
     ["Final portfolio value", formatMoney(game.results.player.finalEquity, game.baseCurrency), formatMoney(game.results.sam.finalEquity, game.baseCurrency), jas ? formatMoney(jas.finalEquity, game.baseCurrency) : "—"],
     ["Total return", formatPct(game.results.player.totalReturnPct), formatPct(game.results.sam.totalReturnPct), jas ? formatPct(jas.totalReturnPct) : "—"],
     ["Maximum drawdown", formatPct(-game.results.player.maxDrawdownPct), formatPct(-game.results.sam.maxDrawdownPct), jas ? formatPct(-jas.maxDrawdownPct) : "—"],
-    ["Risk-adjusted score", riskLabel(game.results.player), riskLabel(game.results.sam), jas ? riskLabel(jas) : "—"],
+    ["Risk score", riskLabel(game.results.player), riskLabel(game.results.sam), jas ? riskLabel(jas) : "—"],
+    ["Return component", componentLabel(game.results.player.returnScore), componentLabel(game.results.sam.returnScore), jas ? componentLabel(jas.returnScore) : "—"],
+    ["Drawdown component", componentLabel(game.results.player.drawdownScore), componentLabel(game.results.sam.drawdownScore), jas ? componentLabel(jas.drawdownScore) : "—"],
+    ["Benchmark component", componentLabel(game.results.player.benchmarkScore), componentLabel(game.results.sam.benchmarkScore), jas ? componentLabel(jas.benchmarkScore) : "—"],
     ["Benchmark-relative return", formatPct(game.results.player.benchmarkRelativePct ?? 0), formatPct(game.results.sam.benchmarkRelativePct ?? 0), jas ? formatPct(jas.benchmarkRelativePct ?? 0) : "—"],
     ["Combined score", game.results.player.combined.toFixed(1), game.results.sam.combined.toFixed(1), jas ? jas.combined.toFixed(1) : "—"],
   ];
@@ -473,7 +481,7 @@ export function ResultsView() {
       <CardHeader>
         <CardTitle>{game.results.winner === "Tie" ? "The book ends in a tie" : `${game.results.winner} wins`}</CardTitle>
         <CardDescription>
-          Combined score = 50% return + 20% risk-adjusted performance + 20% drawdown control + 10% benchmark-relative result. Each component is scaled to 0–100 before the weights are applied. A volatility-based risk ratio needs at least two session returns. A one-day result is labeled as a fallback and is not treated as that ratio.
+          Combined score = 50% return + 20% short-horizon risk + 20% drawdown control + 10% benchmark-relative result. Risk uses realized session volatility and downside deviation. It is not annualized. A game with fewer than two session returns keeps the risk component at 50 and labels the history as insufficient.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -533,14 +541,31 @@ function Stat({ label, value, hint, tone }: { label: string; value: string; hint
   );
 }
 
-function riskLabel(score: { riskAdjusted: number; riskMethod?: string; singleSessionFallback?: number | null }): string {
-  if (score.riskMethod === "single-session-fallback") {
-    const fallback = score.singleSessionFallback == null ? "n/a" : score.singleSessionFallback.toFixed(2);
-    return `Not a volatility ratio. Single-session fallback ${fallback}`;
+function riskLabel(score: { riskAdjusted: number; riskMethod?: string; riskScore?: number; realizedVolatilityPct?: number; downsideDeviationPct?: number; singleSessionFallback?: number | null }): string {
+  if (score.riskMethod === "insufficient-history" || score.riskMethod === "single-session-fallback") {
+    const fallback = score.singleSessionFallback == null ? "n/a" : `${(score.singleSessionFallback * (score.riskMethod === "single-session-fallback" ? 1 : 100)).toFixed(2)}%`;
+    return `Insufficient history for volatility. One-session return ${fallback}. Risk component held at 50.`;
   }
   if (score.riskMethod === "none") return "Not available";
+  if (score.riskMethod === "short-horizon-volatility") {
+    return `${(score.riskScore ?? 50).toFixed(1)} · realized vol ${(score.realizedVolatilityPct ?? 0).toFixed(2)}% · downside ${(score.downsideDeviationPct ?? 0).toFixed(2)}%`;
+  }
   if (!score.riskMethod) return `${score.riskAdjusted.toFixed(2)} · earlier scoring version`;
   return score.riskAdjusted.toFixed(2);
+}
+
+function componentLabel(value?: number): string {
+  return value == null ? "Recorded in an earlier scoring version" : value.toFixed(1);
+}
+
+function drawdownFromCurve(values: number[]): number {
+  let peak = values[0] ?? 0;
+  let maxDd = 0;
+  for (const value of values) {
+    peak = Math.max(peak, value);
+    if (peak > 0) maxDd = Math.max(maxDd, (peak - value) / peak);
+  }
+  return maxDd * 100;
 }
 
 function HoldingsTable({

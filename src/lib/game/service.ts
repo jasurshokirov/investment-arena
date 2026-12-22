@@ -286,11 +286,16 @@ export async function placeOrder(
 }
 
 export async function advanceGame(viewer: Viewer, gameId: string, fromSessionIndex?: number): Promise<GameView> {
-  const game = await loadOwnedGame(viewer, gameId);
+  let game = await loadOwnedGame(viewer, gameId);
   if (game.status === "completed") return getGameView(viewer, gameId);
-  if (game.status === "advancing") return getGameView(viewer, gameId);
+  if (fromSessionIndex == null) throw new Error("This advance request is missing the current session index.");
+  if (game.status === "advancing") {
+    await recoverInterruptedAdvance(gameId);
+    game = await loadOwnedGame(viewer, gameId);
+    if (game.status === "advancing") return getGameView(viewer, gameId);
+  }
   if (game.status !== "active") throw new Error("This competition cannot advance.");
-  if (fromSessionIndex != null && fromSessionIndex !== game.current_session_index) {
+  if (fromSessionIndex !== game.current_session_index) {
     return getGameView(viewer, gameId);
   }
 
@@ -306,10 +311,7 @@ export async function advanceGame(viewer: Viewer, gameId: string, fromSessionInd
     [gameId, nextIndex],
   );
   if (existing[0]) {
-    await sql(`update games set status = 'active', current_session_index = $2, updated_at = now() where id = $1`, [
-      gameId,
-      nextIndex,
-    ]);
+    await completeOpenedSession(gameId, existing[0].id, nextIndex);
     return getGameView(viewer, gameId);
   }
 
@@ -523,9 +525,7 @@ export async function advanceGame(viewer: Viewer, gameId: string, fromSessionInd
       `select id from market_sessions where game_id = $1 and session_index = $2`,
       [gameId, nextIndex],
     );
-    await runCompetitorTurns(gameId, opened[0].id);
-    await refreshEquity(gameId, opened[0].id);
-    await snapshotRisk(gameId, opened[0].id);
+    await completeOpenedSession(gameId, opened[0].id, nextIndex);
     void tradable;
   } catch (error) {
     const message = error instanceof Error ? error.message : "Session preparation failed.";
@@ -983,6 +983,7 @@ async function runClaimedRivalTurn(
       marketValue: position.marketValue,
       weight: position.weight,
       unrealizedPct: position.averageCost > 0 ? ((position.price - position.averageCost) / position.averageCost) * 100 : 0,
+      averageCost: position.averageCost,
     })),
     prices: priceMap,
     returns: Object.fromEntries(
@@ -1012,6 +1013,7 @@ async function runClaimedRivalTurn(
       thesis: row.thesis,
       orders: (typeof row.decision === "string" ? JSON.parse(row.decision) : row.decision).orders ?? [],
     })),
+    priorThesis: priorDecisions.at(-1)?.thesis,
   };
 
   let decision = participant === "jas" ? decideJas(context) : decideSamDeterministic(context);
@@ -1019,7 +1021,7 @@ async function runClaimedRivalTurn(
   const ai = await completeJson(
     participant === "jas"
       ?       "You are JAS CORP, a stricter investment firm than a typical momentum desk. Use only public session information available now. Weigh signed event impact, sector-relative valuation, cash generation, leverage, concentration, cash, and your previous decisions. Distinguish a good company from a good price. Do not invent prices, news, or future returns. Do not copy another portfolio. Return JSON only."
-      : "You are SAM Ltd., a disciplined institutional investor. Use only public session information available now. Know the current portfolio before adding risk. Distinguish a good company from a good price, and positive news from an attractive entry. Do not invent prices, news, or future returns. Do not chase a name only because it just rose. Return JSON only.",
+      : "You are SAM Ltd., a momentum and earnings-revision desk. Use only public session information available now. Know the current portfolio before adding risk. You may hold cash, take profits, or reject a recent winner. Distinguish a good company from a good price. Do not invent prices, news, or future returns. Return JSON only.",
     JSON.stringify({
       cash: context.cash,
       equity: context.equity,
@@ -1408,7 +1410,49 @@ async function snapshotRisk(gameId: string, sessionId: string): Promise<void> {
   }
 }
 
+async function completeOpenedSession(gameId: string, sessionId: string, sessionIndex: number): Promise<void> {
+  await runCompetitorTurns(gameId, sessionId);
+  await refreshEquity(gameId, sessionId);
+  await snapshotRisk(gameId, sessionId);
+  await sql(
+    `update games set status = 'active', current_session_index = $2, updated_at = now()
+     where id = $1 and current_session_index <= $2`,
+    [gameId, sessionIndex],
+  );
+}
+
+async function recoverInterruptedAdvance(gameId: string): Promise<void> {
+  const game = (await sql<GameRow & { updated_at: string }>(`select * from games where id = $1`, [gameId]))[0];
+  if (!game || game.status !== "advancing") return;
+  const nextIndex = game.current_session_index + 1;
+  const existing = await sql<{ id: string }>(
+    `select id from market_sessions where game_id = $1 and session_index = $2`,
+    [gameId, nextIndex],
+  );
+  if (existing[0]) {
+    await completeOpenedSession(gameId, existing[0].id, nextIndex);
+    return;
+  }
+  const lock = await sql<{ created_at: string }>(
+    `select created_at from advance_locks where game_id = $1 and from_session_index = $2`,
+    [gameId, game.current_session_index],
+  );
+  const stamp = lock[0]?.created_at ?? game.updated_at;
+  const ageMs = Date.now() - new Date(stamp).getTime();
+  if (ageMs < 120_000) return;
+  await sql(`delete from advance_locks where game_id = $1 and from_session_index = $2`, [gameId, game.current_session_index]);
+  await sql(`update games set status = 'active', updated_at = now() where id = $1 and status = 'advancing'`, [gameId]);
+}
+
 async function finishGame(gameId: string): Promise<void> {
+  const current = (await sql<{ status: string }>(`select status from games where id = $1`, [gameId]))[0];
+  if (!current || current.status === "completed") return;
+  const claimed = await sql<{ id: string }>(
+    `update games set status = 'advancing', updated_at = now()
+     where id = $1 and status = 'active' returning id`,
+    [gameId],
+  );
+  if (!claimed[0]) return;
   const game = (await sql<GameRow>(`select * from games where id = $1`, [gameId]))[0];
   const session = await currentSession(gameId);
   await refreshEquity(gameId, session.id);
@@ -1504,7 +1548,13 @@ function scoreView(
     totalReturnPct: number;
     maxDrawdownPct: number;
     riskAdjusted: number;
-    riskMethod: "volatility" | "single-session-fallback" | "none";
+    riskMethod: "short-horizon-volatility" | "insufficient-history" | "none" | "volatility" | "single-session-fallback";
+    realizedVolatilityPct: number;
+    downsideDeviationPct: number;
+    returnScore: number;
+    riskScore: number;
+    drawdownScore: number;
+    benchmarkScore: number;
     singleSessionFallback: number | null;
     benchmarkReturnPct: number;
     benchmarkRelativePct: number;
@@ -1518,6 +1568,12 @@ function scoreView(
     maxDrawdownPct: score.maxDrawdownPct,
     riskAdjusted: score.riskAdjusted,
     riskMethod: score.riskMethod,
+    realizedVolatilityPct: score.realizedVolatilityPct,
+    downsideDeviationPct: score.downsideDeviationPct,
+    returnScore: score.returnScore,
+    riskScore: score.riskScore,
+    drawdownScore: score.drawdownScore,
+    benchmarkScore: score.benchmarkScore,
     singleSessionFallback: score.singleSessionFallback,
     benchmarkReturnPct: score.benchmarkReturnPct,
     benchmarkRelativePct: score.benchmarkRelativePct,

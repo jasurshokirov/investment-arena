@@ -147,7 +147,13 @@ export type ScoreView = {
   totalReturnPct: number;
   maxDrawdownPct: number;
   riskAdjusted: number;
-  riskMethod?: "volatility" | "single-session-fallback" | "none";
+  riskMethod?: "short-horizon-volatility" | "insufficient-history" | "none" | "volatility" | "single-session-fallback";
+  realizedVolatilityPct?: number;
+  downsideDeviationPct?: number;
+  returnScore?: number;
+  riskScore?: number;
+  drawdownScore?: number;
+  benchmarkScore?: number;
   singleSessionFallback?: number | null;
   benchmarkReturnPct: number;
   benchmarkRelativePct: number;

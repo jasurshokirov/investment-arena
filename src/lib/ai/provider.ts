@@ -65,7 +65,10 @@ async function callChat(input: {
       }),
       signal: controller.signal,
     });
-    if (!response.ok) return null;
+    if (!response.ok) {
+      console.error(`AI provider request failed with status ${response.status}`);
+      return null;
+    }
     const payload = (await response.json()) as {
       model?: string;
       choices?: Array<{ message?: { content?: string } }>;
@@ -73,7 +76,9 @@ async function callChat(input: {
     const content = payload.choices?.[0]?.message?.content;
     if (!content) return null;
     return { model: payload.model || input.model, content };
-  } catch {
+  } catch (error) {
+    const message = error instanceof Error ? error.name : "unknown";
+    console.error(`AI provider request failed: ${message}`);
     return null;
   } finally {
     clearTimeout(timer);

@@ -18,6 +18,7 @@ export type JasContext = {
   maxPositionPct: number;
   scenario: string;
   volatility: string;
+  priorThesis?: string;
 };
 
 type ScoredName = {
@@ -41,7 +42,8 @@ export function decideJas(context: JasContext): SamDecision {
     const quality = clamp(row.operatingMargin * 1.4 + row.fcfMargin * 0.8, -1, 1);
     const leverage = clamp(0.4 - row.debtToCash * 0.25, -0.6, 0.4);
     const revision = clamp(row.analystRevision * 2.5, -1, 1);
-    const chase = (context.returns[row.ticker] ?? 0) > 0.04 && eventImpact <= 0 ? -0.2 : 0;
+    const chase = (context.returns[row.ticker] ?? 0) > 0.03 && eventImpact <= 0 ? -0.28 : 0;
+    const downside = (context.returns[row.ticker] ?? 0) < -0.03 && row.peRatio > peerPe ? -0.15 : 0;
     const held = context.positions.find((position) => position.ticker === row.ticker);
     const broken = held && held.unrealizedPct < -8 && revision < 0 ? -0.35 : 0;
     const score =
@@ -52,6 +54,7 @@ export function decideJas(context: JasContext): SamDecision {
       revision * 0.12 +
       clamp(eventImpact * 12, -1, 1) * 0.28 +
       chase +
+      downside +
       broken;
     return {
       ticker: row.ticker,
@@ -113,7 +116,7 @@ export function decideJas(context: JasContext): SamDecision {
   return {
     orders,
     thesis: orders.length
-      ? `JAS CORP is acting on ${traded} after ranking sector valuation, cash generation, leverage, and signed event impact. Current holdings: ${held}.`
+      ? `JAS CORP is acting on ${traded} as a quality and valuation desk, not a momentum desk. Current holdings: ${held}.${context.priorThesis ? ` Previous thesis: ${context.priorThesis}` : ""}`
       : `JAS CORP is holding ${held} because no name clears its valuation, quality, event, and concentration screen.`,
     evidence: [
       "Signed event impact, not headline count alone",

@@ -243,7 +243,7 @@ describe("pricing and scoring", () => {
       equityCurve: [{ equity: 100000 }, { equity: 101000 }],
       benchmarkCurve: [{ equity: 100 }, { equity: 100.5 }],
     });
-    expect(short.riskMethod).toBe("single-session-fallback");
+    expect(short.riskMethod).toBe("insufficient-history");
     expect(short.riskAdjusted).toBe(0);
     expect(short.singleSessionFallback).not.toBe(0);
     expect(short.riskScore).toBe(50);
@@ -252,8 +252,33 @@ describe("pricing and scoring", () => {
       equityCurve: [{ equity: 100000 }, { equity: 98000 }, { equity: 95000 }],
       benchmarkCurve: [{ equity: 100 }, { equity: 99 }, { equity: 97 }],
     });
-    expect(losing.riskMethod).toBe("volatility");
+    expect(losing.riskMethod).toBe("short-horizon-volatility");
     expect(losing.riskScore).toBeGreaterThan(0);
-    expect(losing.riskScore).toBeLessThan(50);
+    expect(losing.riskScore).toBeLessThan(100);
+  });
+
+  it("distinguishes conservative, aggressive, losing, stable, and cash books", () => {
+    const bench = [{ equity: 100 }, { equity: 100 }, { equity: 100 }];
+    const score = (equity: number[]) =>
+      scorePortfolio({
+        startingCapital: 100000,
+        equityCurve: equity.map((value) => ({ equity: value })),
+        benchmarkCurve: bench,
+      });
+    const conservative = score([100000, 100400, 100800]);
+    const aggressive = score([100000, 106000, 98000, 109000]);
+    const losing = score([100000, 97000, 94000]);
+    const stable = score([100000, 100050, 100020]);
+    const cash = score([100000, 100000, 100000]);
+    expect(conservative.riskMethod).toBe("short-horizon-volatility");
+    expect(aggressive.realizedVolatilityPct).toBeGreaterThan(conservative.realizedVolatilityPct);
+    expect(aggressive.riskScore).toBeLessThan(conservative.riskScore);
+    expect(losing.totalReturnPct).toBeLessThan(0);
+    expect(losing.downsideDeviationPct).toBeGreaterThan(stable.downsideDeviationPct);
+    expect(stable.riskScore).toBeGreaterThan(aggressive.riskScore);
+    expect(cash.realizedVolatilityPct).toBe(0);
+    expect(cash.riskScore).toBe(100);
+    expect(cash.totalReturnPct).toBe(0);
+    expect(cash.maxDrawdownPct).toBe(0);
   });
 });
