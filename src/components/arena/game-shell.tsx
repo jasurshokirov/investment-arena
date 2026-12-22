@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import type { GameView } from "@/lib/game/types";
 import { formatMoney, formatPct, pnlClass, presentMarketText } from "@/lib/format";
+import { deskCopy, presentDataNote, presentError, type UiLanguage } from "@/lib/i18n";
 
 type GameContextValue = {
   game: GameView | null;
@@ -35,12 +36,12 @@ export function useGame() {
 }
 
 const NAV = [
-  { href: "", label: "Dashboard" },
-  { href: "/markets", label: "Markets" },
-  { href: "/news", label: "News" },
-  { href: "/trading", label: "Trading" },
-  { href: "/sam", label: "Rivals" },
-  { href: "/results", label: "Results" },
+  { href: "", key: "dashboard" as const },
+  { href: "/markets", key: "markets" as const },
+  { href: "/news", key: "news" as const },
+  { href: "/trading", key: "trading" as const },
+  { href: "/sam", key: "rivals" as const },
+  { href: "/results", key: "results" as const },
 ];
 
 export function GameShell({ children }: { children: React.ReactNode }) {
@@ -54,6 +55,8 @@ export function GameShell({ children }: { children: React.ReactNode }) {
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<"order" | "advance" | "other" | null>(null);
   const [confirmNew, setConfirmNew] = useState(false);
+  const language: UiLanguage = game?.language === "ja" ? "ja" : "en";
+  const t = deskCopy(language);
 
   const refresh = useCallback(async () => {
     const response = await fetch(`/api/games/${gameId}`);
@@ -178,35 +181,35 @@ export function GameShell({ children }: { children: React.ReactNode }) {
             <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
               <div>
                 <p className="text-xs tracking-[0.2em] text-primary uppercase">AI Investment Arena</p>
-                <div className="text-lg font-semibold">{game?.name ?? "Loading desk"}</div>
+                <div className="text-lg font-semibold">{game?.name ?? t("loadingDesk")}</div>
                 {game ? (
                   <div className="text-xs text-muted-foreground">
-                    Session {game.sessionIndex + 1} of {game.sessionCount} · {game.sessionDate} · vs SAM Ltd. and JAS CORP
+                    {t("sessionOf", { current: game.sessionIndex + 1, total: game.sessionCount })} · {game.sessionDate} · {t("vsRivals")}
                   </div>
                 ) : null}
               </div>
               {game ? (
                 <div className="flex flex-wrap items-center gap-2 text-sm">
                   <div className="mr-2">
-                    <div className="text-xs text-muted-foreground">Your equity</div>
+                    <div className="text-xs text-muted-foreground">{t("yourEquity")}</div>
                     <div>
                       {formatMoney(game.equity, game.baseCurrency)}{" "}
                       <span className={pnlClass(game.totalReturnPct)}>{formatPct(game.totalReturnPct)}</span>
                     </div>
                   </div>
                   <Button variant="outline" nativeButton={false} render={<Link href="/" />}>
-                    Exit desk
+                    {t("exitDesk")}
                   </Button>
                   <Button variant="outline" disabled={busy} onClick={() => setConfirmNew(true)}>
-                    New competition
+                    {t("newCompetition")}
                   </Button>
                   {game.status === "active" ? (
                     <Button onClick={advance} disabled={busy}>
-                      {pending === "advance" ? "Preparing…" : game.sessionIndex + 1 >= game.sessionCount ? "Finish and score" : "Next day"}
+                      {pending === "advance" ? t("preparing") : game.sessionIndex + 1 >= game.sessionCount ? t("finishAndScore") : t("nextDay")}
                     </Button>
                   ) : (
                     <Button nativeButton={false} render={<Link href={`/games/${gameId}/results`} />}>
-                      View results
+                      {t("viewResults")}
                     </Button>
                   )}
                 </div>
@@ -218,11 +221,11 @@ export function GameShell({ children }: { children: React.ReactNode }) {
                 const active = pathname === href;
                 return (
                   <Link
-                    key={item.label}
+                    key={item.key}
                     href={href}
                     className={`rounded-md px-3 py-1.5 text-sm ${active ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent"}`}
                   >
-                    {item.label}
+                    {t(item.key)}
                   </Link>
                 );
               })}
@@ -231,20 +234,20 @@ export function GameShell({ children }: { children: React.ReactNode }) {
         </header>
 
         <div className="mx-auto max-w-7xl px-4 py-5">
-          {loading ? <p className="text-sm text-muted-foreground">Loading the competition…</p> : null}
-          {error ? <p className="mb-4 text-sm text-rose-400">{error}</p> : null}
+          {loading ? <p className="text-sm text-muted-foreground">{t("loadingCompetition")}</p> : null}
+          {error ? <p className="mb-4 text-sm text-rose-400">{presentError(error, language)}</p> : null}
           {pending === "advance" && game?.status === "active" ? (
-            <p className="mb-4 text-sm text-primary">Preparing the next session. Exit desk keeps this competition saved.</p>
+            <p className="mb-4 text-sm text-primary">{t("preparingSession")}</p>
           ) : null}
-          {pending === "order" ? <p className="mb-4 text-sm text-primary">Sending the order…</p> : null}
-          {game?.dataNote ? <p className="mb-4 text-xs text-muted-foreground">{presentMarketText(game.dataNote)}</p> : null}
+          {pending === "order" ? <p className="mb-4 text-sm text-primary">{t("sendingOrder")}</p> : null}
+          {game?.dataNote ? <p className="mb-4 text-xs text-muted-foreground">{presentDataNote(presentMarketText(game.dataNote), language)}</p> : null}
           {game?.status === "completed" ? (
             <div className="mb-4 flex flex-wrap gap-2">
               <Button nativeButton={false} render={<Link href="/new" />}>
-                Start a new competition
+                {t("startNewCompetition")}
               </Button>
               <Button variant="outline" nativeButton={false} render={<Link href="/" />}>
-                Back to lobby
+                {t("backToLobby")}
               </Button>
             </div>
           ) : null}
@@ -256,8 +259,8 @@ export function GameShell({ children }: { children: React.ReactNode }) {
             const href = `/games/${gameId}${item.href}`;
             const active = pathname === href;
             return (
-              <Link key={item.label} href={href} className={`px-1 py-3 text-center text-[11px] ${active ? "text-primary" : "text-muted-foreground"}`}>
-                {item.label}
+              <Link key={item.key} href={href} className={`px-1 py-3 text-center text-[11px] ${active ? "text-primary" : "text-muted-foreground"}`}>
+                {t(item.key)}
               </Link>
             );
           })}
@@ -267,17 +270,15 @@ export function GameShell({ children }: { children: React.ReactNode }) {
       <Dialog open={confirmNew} onOpenChange={setConfirmNew}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Start a new competition?</DialogTitle>
-            <DialogDescription>
-              This ends the current competition and saves the final score against SAM Ltd. and JAS CORP. Exit desk leaves the competition open so you can return to it.
-            </DialogDescription>
+            <DialogTitle>{t("startNewTitle")}</DialogTitle>
+            <DialogDescription>{t("startNewBody")}</DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirmNew(false)}>
-              Keep playing
+              {t("keepPlaying")}
             </Button>
             <Button disabled={busy} onClick={endAndStartNew}>
-              End and start new
+              {t("endAndStartNew")}
             </Button>
           </DialogFooter>
         </DialogContent>

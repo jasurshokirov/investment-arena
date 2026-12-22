@@ -18,6 +18,7 @@ const createSchema = z.object({
   benchmarkTicker: z.string(),
   maxPositionPct: z.number().min(5).max(100),
   allowFractional: z.boolean(),
+  language: z.enum(["en", "ja"]).optional(),
 });
 
 export async function GET(request: Request) {

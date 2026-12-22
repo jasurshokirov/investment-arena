@@ -19,6 +19,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { BENCHMARKS, PRESETS } from "@/lib/universe";
 import { SCENARIOS, getScenario } from "@/lib/scenarios";
+import { deskCopy, type UiLanguage } from "@/lib/i18n";
 
 function addDays(start: string, sessions: number): string {
   const date = new Date(`${start}T00:00:00Z`);
@@ -57,8 +58,11 @@ export function NewGameForm() {
   const [results, setResults] = useState<{ ticker: string; name: string }[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [languageOpen, setLanguageOpen] = useState(false);
+  const [language, setLanguage] = useState<UiLanguage>("en");
   const [termsOpen, setTermsOpen] = useState(false);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const t = deskCopy(language);
 
   const endDate = useMemo(() => addDays(startDate, sessions), [startDate, sessions]);
 
@@ -103,6 +107,7 @@ export function NewGameForm() {
           benchmarkTicker: benchmark,
           maxPositionPct: maxPosition,
           allowFractional: fractional,
+          language,
         }),
       });
       const payload = await response.json();
@@ -291,34 +296,77 @@ export function NewGameForm() {
       )}
 
       {error ? <p className="text-sm text-rose-400">{error}</p> : null}
-      <Button size="lg" disabled={busy || tickers.length < 2} onClick={() => setTermsOpen(true)}>
+      <Button size="lg" disabled={busy || tickers.length < 2} onClick={() => setLanguageOpen(true)}>
         {busy ? "Opening the session…" : "Open the first session"}
       </Button>
+      <Dialog open={languageOpen} onOpenChange={setLanguageOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Choose a language / 言語を選ぶ</DialogTitle>
+            <DialogDescription>The desk will use this language after the game starts. ゲーム開始後のデスクはこの言語になります。</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-2">
+            <Button
+              variant={language === "en" ? "default" : "outline"}
+              onClick={() => {
+                setLanguage("en");
+                setLanguageOpen(false);
+                setTermsOpen(true);
+              }}
+            >
+              English
+            </Button>
+            <Button
+              variant={language === "ja" ? "default" : "outline"}
+              onClick={() => {
+                setLanguage("ja");
+                setLanguageOpen(false);
+                setTermsOpen(true);
+              }}
+            >
+              日本語
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
       <Dialog open={termsOpen} onOpenChange={setTermsOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Before the first session</DialogTitle>
-            <DialogDescription>
-              This competition is a fictional game for education only. It is not investment advice, and it does not place real orders.
-            </DialogDescription>
+            <DialogTitle>{t("beforeSession")}</DialogTitle>
+            <DialogDescription>{t("termsBody")}</DialogDescription>
           </DialogHeader>
           <label className="flex items-start gap-2 text-sm">
-            <Checkbox checked={acceptedTerms} onCheckedChange={(checked) => setAcceptedTerms(checked === true)} aria-label="Agree to the terms and privacy policy" />
+            <Checkbox checked={acceptedTerms} onCheckedChange={(checked) => setAcceptedTerms(checked === true)} aria-label={t("agreeTerms")} />
             <span>
-              I agree to the{" "}
-              <Link className="underline" href="/terms">
-                terms
-              </Link>{" "}
-              and{" "}
-              <Link className="underline" href="/privacy">
-                privacy policy
-              </Link>
-              . I understand this is a fictional educational game.
+              {language === "ja" ? (
+                <>
+                  <Link className="underline" href="/terms">
+                    {t("terms")}
+                  </Link>
+                  と
+                  <Link className="underline" href="/privacy">
+                    {t("privacy")}
+                  </Link>
+                  に同意します。これが教育目的のフィクションのゲームであることを理解しています。
+                </>
+              ) : (
+                <>
+                  I agree to the{" "}
+                  <Link className="underline" href="/terms">
+                    terms
+                  </Link>{" "}
+                  and{" "}
+                  <Link className="underline" href="/privacy">
+                    privacy policy
+                  </Link>
+                  . I understand this is a fictional educational game.
+                </>
+              )}
             </span>
           </label>
           <DialogFooter>
             <Button variant="outline" onClick={() => setTermsOpen(false)}>
-              Cancel
+              {t("cancel")}
             </Button>
             <Button
               disabled={!acceptedTerms || busy}
@@ -327,7 +375,7 @@ export function NewGameForm() {
                 void start();
               }}
             >
-              Agree and start
+              {t("agreeAndStart")}
             </Button>
           </DialogFooter>
         </DialogContent>

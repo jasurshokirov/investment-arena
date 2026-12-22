@@ -5,7 +5,7 @@ import { AreaSeries, ColorType, CrosshairMode, createChart } from "lightweight-c
 
 type Bar = { date: string; open: number; high: number; low: number; close: number; volume?: number };
 
-export function PriceChart({ bars, currency = "USD" }: { bars: Bar[]; currency?: string }) {
+export function PriceChart({ bars, currency = "USD", language = "en" }: { bars: Bar[]; currency?: string; language?: "en" | "ja" }) {
   const ref = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<Bar | null>(null);
 
@@ -47,12 +47,12 @@ export function PriceChart({ bars, currency = "USD" }: { bars: Bar[]; currency?:
     <div className="relative">
       {point ? (
         <div className="mb-2 grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-muted-foreground sm:grid-cols-3">
-          <span>Date {point.date}</span>
-          <span>Close {point.close.toFixed(2)}</span>
-          <span>Open {point.open.toFixed(2)}</span>
-          <span>High {point.high.toFixed(2)}</span>
-          <span>Low {point.low.toFixed(2)}</span>
-          <span>Volume {point.volume == null ? "—" : point.volume.toLocaleString(currency === "JPY" ? "ja-JP" : "en-US")}</span>
+          <span>{language === "ja" ? "日付" : "Date"} {point.date}</span>
+          <span>{language === "ja" ? "終値" : "Close"} {point.close.toFixed(2)}</span>
+          <span>{language === "ja" ? "始値" : "Open"} {point.open.toFixed(2)}</span>
+          <span>{language === "ja" ? "高値" : "High"} {point.high.toFixed(2)}</span>
+          <span>{language === "ja" ? "安値" : "Low"} {point.low.toFixed(2)}</span>
+          <span>{language === "ja" ? "出来高" : "Volume"} {point.volume == null ? "—" : point.volume.toLocaleString(currency === "JPY" ? "ja-JP" : "en-US")}</span>
         </div>
       ) : null}
       <div ref={ref} className="h-72 w-full md:h-96" role="img" aria-label="Price chart for the selected ticker" />

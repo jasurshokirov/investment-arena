@@ -15,6 +15,7 @@ export type CreateGameInput = {
   benchmarkTicker: string;
   maxPositionPct: number;
   allowFractional: boolean;
+  language?: "en" | "ja";
 };
 
 export type PublicPosition = {
@@ -75,6 +76,7 @@ export type GameView = {
   dataSource: string;
   dataNote: string;
   aiMode: string;
+  language: "en" | "ja";
   errorMessage: string | null;
   cash: number;
   equity: number;

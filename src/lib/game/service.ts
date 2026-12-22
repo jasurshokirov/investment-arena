@@ -5,6 +5,8 @@ import { sql, withTransaction } from "../db";
 import { convertPrice, loadStartingQuotes } from "../data/quotes";
 import { addTradingDays, todayUtc, tradingDaysInclusive } from "../engines/calendar";
 import { CURRENT_GENERATOR_VERSION, generateModelEvents, type GeneratedEvent } from "../engines/events";
+import { normalizeLanguage } from "../i18n";
+import { localizeAnalysis, localizeDeskText, localizeEvents, localizeMacro, localizeOpeningMacro } from "../news-ja";
 import { openingBars, simulateSessionPrices } from "../engines/pricing";
 import { analyzePlayer } from "../engines/analysis";
 import { decideJas } from "../engines/jas";
@@ -108,14 +110,18 @@ export async function createGame(viewer: Viewer, input: CreateGameInput): Promis
     closes[ticker] = convertPrice(bundle.quotes[ticker].price, input.baseCurrency, bundle.fxUsdJpy);
   }
 
-  const events = generateModelEvents({
-    seed,
-    sessionIndex: 0,
-    scenarioId: input.scenario,
-    assets,
-    intensity: input.eventIntensity,
-    generatorVersion: CURRENT_GENERATOR_VERSION,
-  });
+  const language = normalizeLanguage(input.language);
+  const events = localizeEvents(
+    generateModelEvents({
+      seed,
+      sessionIndex: 0,
+      scenarioId: input.scenario,
+      assets,
+      intensity: input.eventIntensity,
+      generatorVersion: CURRENT_GENERATOR_VERSION,
+    }),
+    language,
+  );
   const bars = openingBars(
     [...assets, assetOrGeneric(benchmark)],
     closes,
@@ -127,8 +133,8 @@ export async function createGame(viewer: Viewer, input: CreateGameInput): Promis
       `insert into games (
         id, owner_sub, owner_stage, name, status, scenario, base_currency, starting_capital,
         start_date, end_date, current_session_index, volatility, event_intensity, market_conditions_mode,
-        benchmark_ticker, max_position_pct, allow_fractional, seed, fx_rate, data_source, data_as_of, data_note, ai_mode, generator_version
-      ) values ($1,$2,$3,$4,'active',$5,$6,$7,$8,$9,0,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
+        benchmark_ticker, max_position_pct, allow_fractional, seed, fx_rate, data_source, data_as_of, data_note, ai_mode, generator_version, ui_language
+      ) values ($1,$2,$3,$4,'active',$5,$6,$7,$8,$9,0,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`,
       [
         gameId,
         viewer.sub,
@@ -152,6 +158,7 @@ export async function createGame(viewer: Viewer, input: CreateGameInput): Promis
         bundle.note,
         aiConfigured() ? "openrouter-or-local" : "deterministic-fallback",
         CURRENT_GENERATOR_VERSION,
+        language,
       ],
     );
 
@@ -211,7 +218,12 @@ export async function createGame(viewer: Viewer, input: CreateGameInput): Promis
       sessionId,
       JSON.stringify({
         scenario: getScenario(input.scenario).name,
-        summary: `${getScenario(input.scenario).description} Starting conditions are anchored to ${bundle.source === "yahoo" ? "live reference quotes" : "the labeled reference snapshot"}.`,
+        summary: localizeOpeningMacro(
+          input.scenario,
+          language,
+          `${getScenario(input.scenario).description} Starting conditions are anchored to ${bundle.source === "yahoo" ? "live reference quotes" : "the labeled reference snapshot"}.`,
+          bundle.source === "yahoo",
+        ),
         dataNote: bundle.note,
       }),
     ]);
@@ -366,16 +378,25 @@ export async function advanceGame(viewer: Viewer, gameId: string, fromSessionInd
       ).map((row) => row.ticker),
     );
 
-    let events: GeneratedEvent[] = generateModelEvents({
-      seed: game.seed,
-      sessionIndex: nextIndex,
-      scenarioId: game.scenario,
-      assets: universe.filter((asset) => playable.has(asset.ticker)),
-      intensity: game.event_intensity as "low" | "medium" | "high",
-      generatorVersion: game.generator_version ?? 1,
-    });
+    const language = normalizeLanguage(game.ui_language);
+    let events: GeneratedEvent[] = localizeEvents(
+      generateModelEvents({
+        seed: game.seed,
+        sessionIndex: nextIndex,
+        scenarioId: game.scenario,
+        assets: universe.filter((asset) => playable.has(asset.ticker)),
+        intensity: game.event_intensity as "low" | "medium" | "high",
+        generatorVersion: game.generator_version ?? 1,
+      }),
+      language,
+    );
     let marketBias: number | undefined;
-    let macroSummary = `${getScenario(game.scenario).description} Session ${nextIndex + 1} continues from the opening market.`;
+    let macroSummary = localizeMacro(
+      game.scenario,
+      nextIndex + 1,
+      language,
+      `${getScenario(game.scenario).description} Session ${nextIndex + 1} continues from the opening market.`,
+    );
     let aiMode = game.ai_mode;
 
     if (game.market_conditions_mode === "ai") {
@@ -385,6 +406,7 @@ export async function advanceGame(viewer: Viewer, gameId: string, fromSessionInd
         assets: universe,
         previousCloses,
         events,
+        language,
       });
       if (brief) {
         events = brief.events.map((event) => ({
@@ -553,26 +575,28 @@ export async function closeGame(viewer: Viewer, gameId: string): Promise<void> {
 }
 
 export async function getDecision(viewer: Viewer, gameId: string, decisionId: string) {
-  await loadOwnedGame(viewer, gameId);
+  const game = await loadOwnedGame(viewer, gameId);
   const rows = await sql<{ decision: SamDecision; thesis: string; model: string; confidence: string }>(
     `select decision, thesis, model, confidence from ai_decisions where id = $1 and game_id = $2`,
     [decisionId, gameId],
   );
   if (!rows[0]) throw new Error("Decision not found.");
   const decision = typeof rows[0].decision === "string" ? JSON.parse(rows[0].decision) : rows[0].decision;
+  const language = normalizeLanguage(game.ui_language);
+  const say = (text: string | null | undefined) => (text ? localizeDeskText(text, language) : text);
   return {
     model: rows[0].model,
     confidence: n(rows[0].confidence),
-    thesis: decision.thesis,
-    evidence: decision.evidence,
-    expectedCatalyst: decision.expectedCatalyst,
-    risks: decision.risks,
-    invalidation: decision.invalidation,
-    summary: decision.summary,
-    marketConditions: decision.marketConditions ?? null,
-    bullCase: decision.bullCase ?? [],
-    bearCase: decision.bearCase ?? [],
-    portfolioImplications: decision.portfolioImplications ?? null,
+    thesis: say(decision.thesis),
+    evidence: (decision.evidence ?? []).map((item: string) => localizeDeskText(item, language)),
+    expectedCatalyst: say(decision.expectedCatalyst),
+    risks: (decision.risks ?? []).map((item: string) => localizeDeskText(item, language)),
+    invalidation: say(decision.invalidation),
+    summary: say(decision.summary),
+    marketConditions: say(decision.marketConditions ?? null),
+    bullCase: (decision.bullCase ?? []).map((item: string) => localizeDeskText(item, language)),
+    bearCase: (decision.bearCase ?? []).map((item: string) => localizeDeskText(item, language)),
+    portfolioImplications: say(decision.portfolioImplications ?? null),
     recommendedAction: decision.recommendedAction ?? null,
     source: rows[0].model.includes("fallback") || rows[0].model.startsWith("deterministic")
       ? "deterministic-fallback"
@@ -711,11 +735,15 @@ export async function getGameView(viewer: Viewer, gameId: string): Promise<GameV
   const resultsRow = await sql<{ payload: GameView["results"] | string }>(`select payload from game_results where game_id = $1`, [
     gameId,
   ]);
-  const results = resultsRow[0]
+  const rawResults = resultsRow[0]
     ? typeof resultsRow[0].payload === "string"
       ? JSON.parse(resultsRow[0].payload)
       : resultsRow[0].payload
     : null;
+  const results =
+    rawResults?.analysis != null
+      ? { ...rawResults, analysis: localizeAnalysis(rawResults.analysis, normalizeLanguage(game.ui_language)) }
+      : rawResults;
 
   const macro = macroRows[0]
     ? typeof macroRows[0].payload === "string"
@@ -742,6 +770,7 @@ export async function getGameView(viewer: Viewer, gameId: string): Promise<GameV
     dataSource: game.data_source,
     dataNote: game.data_note,
     aiMode: game.ai_mode,
+    language: normalizeLanguage(game.ui_language),
     errorMessage: game.error_message,
     cash: playerBook.cash,
     equity: playerBook.equity,
@@ -824,9 +853,12 @@ async function generateAiBrief(input: {
   assets: { ticker: string; name: string; sector: string }[];
   previousCloses: Record<string, number>;
   events: GeneratedEvent[];
+  language?: "en" | "ja";
 }) {
   const result = await completeJson(
-    "You generate fictional market-session assumptions for a simulator. Never output stock prices. Return JSON only.",
+    input.language === "ja"
+      ? "You write the next market-session brief. Never output stock prices. Write macroSummary, headlines, and summaries in Japanese. Return JSON only."
+      : "You generate fictional market-session assumptions for a simulator. Never output stock prices. Return JSON only.",
     JSON.stringify({
       task: "Create the next fictional session brief.",
       scenario: input.scenario,
@@ -1023,10 +1055,14 @@ export async function runClaimedRivalTurn(
 
   let decision = participant === "jas" ? decideJas(context) : decideSamDeterministic(context);
   let model = participant === "jas" ? "deterministic-jas" : "deterministic-sam";
+  const languageNote =
+    normalizeLanguage(game.ui_language) === "ja"
+      ? " Write thesis, summary, evidence, expectedCatalyst, risks, invalidation, and the other explanation fields in Japanese."
+      : "";
   const ai = await completeJson(
-    participant === "jas"
-      ?       "You are JAS CORP, a stricter investment firm than a typical momentum desk. Use only public session information available now. Weigh signed event impact, sector-relative valuation, cash generation, leverage, concentration, cash, and your previous decisions. Distinguish a good company from a good price. Do not invent prices, news, or future returns. Do not copy another portfolio. Return JSON only."
-      : "You are SAM Ltd., a momentum and earnings-revision desk. Use only public session information available now. Know the current portfolio before adding risk. You may hold cash, take profits, or reject a recent winner. Distinguish a good company from a good price. Do not invent prices, news, or future returns. Return JSON only.",
+    (participant === "jas"
+      ? "You are JAS CORP, a stricter investment firm than a typical momentum desk. Use only public session information available now. Weigh signed event impact, sector-relative valuation, cash generation, leverage, concentration, cash, and your previous decisions. Distinguish a good company from a good price. Do not invent prices, news, or future returns. Do not copy another portfolio. Return JSON only."
+      : "You are SAM Ltd., a momentum and earnings-revision desk. Use only public session information available now. Know the current portfolio before adding risk. You may hold cash, take profits, or reject a recent winner. Distinguish a good company from a good price. Do not invent prices, news, or future returns. Return JSON only.") + languageNote,
     JSON.stringify({
       cash: context.cash,
       equity: context.equity,
@@ -1125,9 +1161,13 @@ export async function runClaimedRivalTurn(
   const filledText = filledOrders
     .map((order) => {
       const partial = order.requestedQuantity > 0 && order.quantity + 1e-8 < order.requestedQuantity;
-      return `${partial ? "partial " : ""}${order.side} ${order.ticker}`;
+      const ja = normalizeLanguage(game.ui_language) === "ja";
+      const side = ja ? (order.side === "buy" ? "買い" : "売り") : order.side;
+      return `${partial ? (ja ? "一部" : "partial ") : ""}${side} ${order.ticker}`;
     })
-    .join(", ");
+    .join(normalizeLanguage(game.ui_language) === "ja" ? "、" : ", ");
+  const ja = normalizeLanguage(game.ui_language) === "ja";
+  const desk = participant === "jas" ? "JAS CORP" : "SAM";
   const storedDecision = {
     ...decision,
     orders: filledOrders.map((order) => ({
@@ -1142,11 +1182,19 @@ export async function runClaimedRivalTurn(
     rejectedOrders,
     filledOrders,
     thesis: filledOrders.length
-      ? `${participant === "jas" ? "JAS CORP" : "SAM"} filled ${filledText}.`
-      : `${participant === "jas" ? "JAS CORP" : "SAM"} held cash and existing positions. No attempted order filled.`,
+      ? ja
+        ? `${desk} が ${filledText} を約定しました。`
+        : `${desk} filled ${filledText}.`
+      : ja
+        ? `${desk} は現金と既存ポジションを維持しました。試みた注文は約定しませんでした。`
+        : `${desk} held cash and existing positions. No attempted order filled.`,
     summary: filledOrders.length
-      ? `${participant === "jas" ? "JAS CORP" : "SAM"} filled ${filledOrders.length} order${filledOrders.length === 1 ? "" : "s"}: ${filledText}.`
-      : `${participant === "jas" ? "JAS CORP" : "SAM"} held. No attempted order filled.`,
+      ? ja
+        ? `${desk} が ${filledOrders.length} 件の注文を約定しました: ${filledText}。`
+        : `${desk} filled ${filledOrders.length} order${filledOrders.length === 1 ? "" : "s"}: ${filledText}.`
+      : ja
+        ? `${desk} は様子見です。試みた注文は約定しませんでした。`
+        : `${desk} held. No attempted order filled.`,
   };
 
   await sql(
@@ -1719,6 +1767,7 @@ type GameRow = {
   allow_fractional: boolean;
   seed: string;
   generator_version?: number;
+  ui_language?: string;
   data_source: string;
   data_note: string;
   ai_mode: string;
