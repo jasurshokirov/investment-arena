@@ -1,17 +1,34 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { GUEST_COOKIE, guestMode, isAccessToken } from "@/lib/access";
+
+const PUBLIC_PATHS = new Set(["/", "/privacy", "/terms", "/login"]);
 
 export function proxy(request: NextRequest) {
-  // Only steer page navigation here. Each API route checks the stored session.
-  if (!guestMode() || isAccessToken(request.cookies.get(GUEST_COOKIE)?.value)) {
+  const { pathname } = request.nextUrl;
+  if (
+    PUBLIC_PATHS.has(pathname) ||
+    pathname.startsWith("/api/auth") ||
+    pathname.startsWith("/access") ||
+    pathname.startsWith("/_next") ||
+    pathname === "/play"
+  ) {
     return NextResponse.next();
   }
-  return NextResponse.redirect(new URL("/play", request.url), {
-    headers: { "cache-control": "private, no-store" },
-  });
+
+  // Page redirects are only a convenience. APIs and layouts still check the database.
+  if (pathname.startsWith("/admin") || pathname.startsWith("/new") || pathname.startsWith("/games")) {
+    const sessionCookie =
+      request.cookies.get("authjs.session-token")?.value || request.cookies.get("__Secure-authjs.session-token")?.value;
+    if (!sessionCookie && process.env.CURSOR_APP_ID == null) {
+      return NextResponse.redirect(new URL("/", request.url), {
+        headers: { "cache-control": "private, no-store" },
+      });
+    }
+  }
+
+  return NextResponse.next();
 }
 
 export const config = {
-  matcher: ["/", "/new", "/games/:path*"],
+  matcher: ["/", "/new", "/games/:path*", "/admin/:path*", "/access/:path*", "/privacy", "/terms", "/login", "/play"],
 };

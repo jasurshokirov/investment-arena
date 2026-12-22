@@ -1,17 +1,17 @@
-import { requireIdentity } from "../../cursor/identity";
-import { guestMode } from "./access";
-import { getGuestViewer } from "./guest";
+import { guestStage } from "./access";
+import { requireApprovedAccess, requireLegacyViewer, usesGoogleAccess, type Viewer } from "./session";
 
-export async function requireViewer(request: Request) {
-  if (guestMode()) {
-    return (await getGuestViewer(request)) ?? json({ error: "Open your Arena invite link to play." }, 401);
+export async function requireViewer(request: Request): Promise<Viewer | Response> {
+  if (!usesGoogleAccess()) {
+    return requireLegacyViewer(request);
   }
-  const identity = await requireIdentity(request);
-  if (identity instanceof Response) return identity;
+  const access = await requireApprovedAccess();
+  if (access instanceof Response) return access;
   return {
-    sub: identity.sub,
-    stage: identity.stage,
-    name: identity.name || "Player",
+    sub: access.id,
+    stage: guestStage(),
+    name: access.displayName || "Player",
+    email: access.email,
   };
 }
 
@@ -19,6 +19,17 @@ export function rejectCrossSite(request: Request): Response | null {
   const site = request.headers.get("sec-fetch-site");
   if (site && site !== "same-origin" && site !== "none") {
     return Response.json({ error: "Cross-site requests are not allowed." }, { status: 403 });
+  }
+  const origin = request.headers.get("origin");
+  const host = request.headers.get("host");
+  if (origin && host) {
+    try {
+      if (new URL(origin).host !== host) {
+        return Response.json({ error: "Cross-site requests are not allowed." }, { status: 403 });
+      }
+    } catch {
+      return Response.json({ error: "Cross-site requests are not allowed." }, { status: 403 });
+    }
   }
   return null;
 }

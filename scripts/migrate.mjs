@@ -8,8 +8,10 @@ if (process.env.VERCEL && !process.env.CURSOR_APP_ID) {
     console.error("migrate: connect a PostgreSQL database before deploying to Vercel");
     process.exit(1);
   }
-  if (!/^[0-9a-f]{64}$/.test(process.env.ARENA_INVITE_TOKEN?.trim() ?? "")) {
-    console.error("migrate: set ARENA_INVITE_TOKEN to a 64-digit lowercase hexadecimal value");
+  const googleId = process.env.GOOGLE_CLIENT_ID?.trim() || process.env.AUTH_GOOGLE_ID?.trim();
+  const googleSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() || process.env.AUTH_GOOGLE_SECRET?.trim();
+  if (!process.env.AUTH_SECRET?.trim() || !googleId || !googleSecret || !process.env.ARENA_OWNER_EMAIL?.trim()) {
+    console.error("migrate: set AUTH_SECRET, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and ARENA_OWNER_EMAIL before deploying");
     process.exit(1);
   }
 }

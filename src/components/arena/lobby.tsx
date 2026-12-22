@@ -66,9 +66,17 @@ export function Lobby() {
             public information. Prices move through a recorded return model, and every fill is written to the ledger.
           </p>
         </div>
-        <Button nativeButton={false} render={<Link href="/new" />} size="lg">
-          New competition
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button nativeButton={false} render={<Link href="/privacy" />} variant="outline">
+            Privacy
+          </Button>
+          <Button nativeButton={false} render={<Link href="/terms" />} variant="outline">
+            Terms
+          </Button>
+          <Button nativeButton={false} render={<Link href="/new" />} size="lg">
+            New competition
+          </Button>
+        </div>
       </header>
 
       {loading ? <p className="text-sm text-muted-foreground">Loading your desk…</p> : null}
