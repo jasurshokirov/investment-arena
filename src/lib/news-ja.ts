@@ -120,13 +120,17 @@ export function localizeEvents(events: GeneratedEvent[], language: UiLanguage): 
 }
 
 function translateCompanyStory(event: GeneratedEvent): GeneratedEvent | null {
-  const patterns: { match: RegExp; headline: (name: string) => string; category: string }[] = [
-    { match: /^(.*) reports firmer customer orders$/, headline: (name) => `${name} が顧客からの受注増を報告`, category: "受注" },
-    { match: /^(.*) flags slower customer decisions$/, headline: (name) => `${name} が顧客判断の遅れを指摘`, category: "受注減速" },
-    { match: /^(.*) lifts its margin outlook$/, headline: (name) => `${name} が利益率見通しを引き上げ`, category: "利益率上方修正" },
-    { match: /^(.*) warns that costs are rising faster than prices$/, headline: (name) => `${name} が価格より速いコスト上昇を警告`, category: "利益率圧力" },
-    { match: /^(.*) wins a supply agreement with a major customer$/, headline: (name) => `${name} が主要顧客と供給契約を獲得`, category: "顧客獲得" },
-    { match: /^(.*) loses share in a key customer program$/, headline: (name) => `${name} が主要顧客プログラムでシェアを失う`, category: "シェア喪失" },
+  const patterns: { match: RegExp; headline: (name: string) => string; category: string; summary: (name: string, ticker: string) => string }[] = [
+    { match: /^(.*) says customers are pulling orders forward$/, headline: (name) => `${name}、顧客が注文を前倒ししていると説明`, category: "受注", summary: (name, ticker) => `${name}（${ticker}）は、複数の顧客が購入を今期に前倒ししたと説明しました。新しい需要なのか、時期が早まっただけなのかを見る必要があります。` },
+    { match: /^(.*) says customers are waiting before they commit$/, headline: (name) => `${name}、顧客が発注を待っていると説明`, category: "受注減速", summary: (name, ticker) => `${name}（${ticker}）は、買い手が解約ではなく判断を遅らせていると述べました。セクター全体が落ち着いていても、先行きの売上は細ることがあります。` },
+    { match: /^(.*) raises its margin outlook after better pricing$/, headline: (name) => `${name}、価格改善を受けて利益率見通しを引き上げ`, category: "利益率上方修正", summary: (name, ticker) => `${name}（${ticker}）は、価格の改善と費用の安定を理由に営業利益率の上昇を見込みました。売上が前倒しでなければ、この上方修正はより確かです。` },
+    { match: /^(.*) says costs are rising faster than it can reprice$/, headline: (name) => `${name}、価格転嫁より速くコストが上昇と説明`, category: "利益率圧力", summary: (name, ticker) => `${name}（${ticker}）は、投入コストが契約価格より速く動いていると警告しました。売上が横ばいでも、利益率の圧力の方が重要になり得ます。` },
+    { match: /^(.*) signs a multi-year supply deal with a large customer$/, headline: (name) => `${name}、大口顧客と複数年の供給契約`, category: "顧客獲得", summary: (name, ticker) => `${name}（${ticker}）は複数年の供給契約を確認しました。価値は数量次第で、顧客は出荷を後ろの四半期へずらすこともできます。` },
+    { match: /^(.*) loses a slot in a major customer program$/, headline: (name) => `${name}、主要顧客プログラムの枠を失う`, category: "シェア喪失", summary: (name, ticker) => `${name}（${ticker}）は主要プログラムの主供給者ではなくなりました。同業が変わらなくても、これはその会社固有の問題です。` },
+    { match: /^(.*) sees stronger demand for its newest products$/, headline: (name) => `${name}、新製品への需要が強まると説明`, category: "製品構成", summary: (name, ticker) => `${name}（${ticker}）は、新製品が受注に占める割合が上がったと述べました。旧製品の落ち込みが新製品の伸びより速ければ、構成の改善は限定的です。` },
+    { match: /^(.*) flags a yield problem on a key production line$/, headline: (name) => `${name}、主要生産ラインの歩留まり問題を指摘`, category: "生産", summary: (name, ticker) => `${name}（${ticker}）は、一つのラインの生産が計画を下回ったと述べました。顧客需要が残っていても、歩留まりの悪化は出荷を遅らせます。` },
+    { match: /^(.*) reports a larger cloud and software backlog$/, headline: (name) => `${name}、クラウドとソフトウェアの受注残が増加`, category: "受注残", summary: (name, ticker) => `${name}（${ticker}）は、まだ売上に計上していない契約済みの仕事が増えたと述べました。顧客が開始日を遅らせなければ、後のセッションの支えになります。` },
+    { match: /^(.*) says a large renewal is taking longer to close$/, headline: (name) => `${name}、大口更新の締結が遅れていると説明`, category: "更新遅延", summary: (name, ticker) => `${name}（${ticker}）は、大口の更新が通常より遅れていると述べました。まだ失注ではありませんが、次のセッションは振れやすくなります。` },
   ];
   for (const pattern of patterns) {
     const found = event.headline.match(pattern.match);
@@ -135,7 +139,7 @@ function translateCompanyStory(event: GeneratedEvent): GeneratedEvent | null {
     return {
       ...event,
       headline: pattern.headline(found[1]),
-      summary: `${found[1]}（${ticker}）の会社固有のニュースです。市場全体の見出しとは分けて読んでください。売上成長、利益率、修正の数字と照らして判断できます。`,
+      summary: pattern.summary(found[1], ticker),
       category: pattern.category,
     };
   }

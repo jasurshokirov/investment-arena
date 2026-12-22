@@ -71,6 +71,7 @@ describe("generator version and news sign", () => {
     for (const asset of universe) {
       const own = company.find((event) => event.exposures.some((row) => row.ticker === asset.ticker && row.exposure === 1));
       expect(own?.headline.includes(asset.name)).toBe(true);
+      expect(own?.summary.includes(asset.ticker)).toBe(true);
       expect(Math.sign(own?.magnitude ?? 0)).toBe(own?.sentiment === "positive" ? 1 : -1);
     }
   });

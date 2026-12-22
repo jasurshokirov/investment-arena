@@ -166,48 +166,81 @@ const COMPANY_STORIES: {
   summary: (name: string, ticker: string, detail: string) => string;
   sign: number;
   category: string;
+  sectors?: string[];
 }[] = [
   {
-    headline: (name) => `${name} reports firmer customer orders`,
+    headline: (name) => `${name} says customers are pulling orders forward`,
     summary: (name, ticker, detail) =>
-      `${name} (${ticker}) says customers are placing larger orders. ${detail} If those orders convert, revenue can follow. If customers delay, the next session can reverse.`,
+      `${name} told investors that several customers moved purchases into this quarter. ${detail} The useful question is whether those orders are new demand or just earlier timing.`,
     sign: 1,
     category: "order intake",
   },
   {
-    headline: (name) => `${name} flags slower customer decisions`,
+    headline: (name) => `${name} says customers are waiting before they commit`,
     summary: (name, ticker, detail) =>
-      `${name} (${ticker}) says customers are taking longer to commit. ${detail} Slower orders usually hit near-term revenue before the rest of the sector moves.`,
+      `${name} said buyers are delaying decisions rather than cancelling outright. ${detail} A pause can still cut near-term revenue even if the sector headline stays calm.`,
     sign: -1,
     category: "order slowdown",
   },
   {
-    headline: (name) => `${name} lifts its margin outlook`,
+    headline: (name) => `${name} raises its margin outlook after better pricing`,
     summary: (name, ticker, detail) =>
-      `${name} (${ticker}) describes better pricing or lower unit costs. ${detail} A margin upgrade matters most if revenue is also holding.`,
+      `${name} now expects a wider operating margin, citing firmer prices and steadier costs. ${detail} The upgrade is more convincing if sales are not being pulled forward.`,
     sign: 1,
     category: "margin upgrade",
   },
   {
-    headline: (name) => `${name} warns that costs are rising faster than prices`,
+    headline: (name) => `${name} says costs are rising faster than it can reprice`,
     summary: (name, ticker, detail) =>
-      `${name} (${ticker}) says input costs are outrunning selling prices. ${detail} Margin pressure can outweigh a stable sales headline.`,
+      `${name} warned that input costs are moving faster than contract prices. ${detail} Margin pressure can matter more than a stable sales comment.`,
     sign: -1,
     category: "margin pressure",
   },
   {
-    headline: (name) => `${name} wins a supply agreement with a major customer`,
+    headline: (name) => `${name} signs a multi-year supply deal with a large customer`,
     summary: (name, ticker, detail) =>
-      `${name} (${ticker}) secured a supply agreement. ${detail} The benefit depends on volume and whether the customer can still delay shipments.`,
+      `${name} confirmed a multi-year supply agreement. ${detail} The value depends on volume, and the customer can still slip shipments into a later quarter.`,
     sign: 1,
     category: "customer win",
   },
   {
-    headline: (name) => `${name} loses share in a key customer program`,
+    headline: (name) => `${name} loses a slot in a major customer program`,
     summary: (name, ticker, detail) =>
-      `${name} (${ticker}) is losing a slot in a customer program. ${detail} Share loss is company-specific even if the sector headline is calm.`,
+      `${name} is no longer the lead supplier on a key program. ${detail} That is a company problem even if peers in the same sector are unchanged.`,
     sign: -1,
     category: "share loss",
+  },
+  {
+    headline: (name) => `${name} sees stronger demand for its newest products`,
+    summary: (name, ticker, detail) =>
+      `${name} said the newest products are taking a larger share of orders. ${detail} Mix helps only if the older lines are not fading faster than the new ones grow.`,
+    sign: 1,
+    category: "product mix",
+    sectors: ["Semiconductors", "Technology"],
+  },
+  {
+    headline: (name) => `${name} flags a yield problem on a key production line`,
+    summary: (name, ticker, detail) =>
+      `${name} said output on one line is below plan. ${detail} A yield miss can delay shipments even when customer demand is intact.`,
+    sign: -1,
+    category: "production yield",
+    sectors: ["Semiconductors", "Industrials"],
+  },
+  {
+    headline: (name) => `${name} reports a larger cloud and software backlog`,
+    summary: (name, ticker, detail) =>
+      `${name} said contracted work not yet recognized as revenue has grown. ${detail} Backlog helps later sessions only if customers do not push start dates out.`,
+    sign: 1,
+    category: "backlog",
+    sectors: ["Technology", "Communication"],
+  },
+  {
+    headline: (name) => `${name} says a large renewal is taking longer to close`,
+    summary: (name, ticker, detail) =>
+      `${name} said one large renewal is still open past the usual date. ${detail} A delayed renewal is not a lost customer yet, but it does leave the next session exposed.`,
+    sign: -1,
+    category: "renewal delay",
+    sectors: ["Technology", "Communication", "Consumer"],
   },
 ];
 
@@ -287,6 +320,10 @@ export function generateModelEvents(input: {
   return events;
 }
 
+function tickerLabel(ticker: string): string {
+  return ticker;
+}
+
 function companyStories(input: {
   seed: string;
   sessionIndex: number;
@@ -303,7 +340,10 @@ function companyStories(input: {
     const scenarioTilt = input.scenarioId === "bear-market" || input.scenarioId === "semiconductor-crisis" ? -1 : 1;
     const wantPositive = rand() > 0.42 ? preferPositive : scenarioTilt > 0;
     const choices = COMPANY_STORIES.map((story, index) => ({ story, index })).filter(
-      (item) => (wantPositive ? item.story.sign > 0 : item.story.sign < 0) && !used.has(item.index),
+      (item) =>
+        (wantPositive ? item.story.sign > 0 : item.story.sign < 0) &&
+        !used.has(item.index) &&
+        (!item.story.sectors || item.story.sectors.includes(asset.sector)),
     );
     const pool = choices.length > 0 ? choices : COMPANY_STORIES.map((story, index) => ({ story, index }));
     const picked = pool[Math.floor(rand() * pool.length)];
@@ -311,8 +351,8 @@ function companyStories(input: {
     if (used.size >= COMPANY_STORIES.length) used.clear();
     const size = 0.01 + rand() * 0.016;
     const detail = facts
-      ? `Latest desk figures: revenue growth ${(facts.revenueGrowth * 100).toFixed(1)}%, operating margin ${(facts.operatingMargin * 100).toFixed(1)}%, revision ${(facts.analystRevision * 100).toFixed(1)}%.`
-      : "Compare this company note with the market headline before acting.";
+      ? `${tickerLabel(asset.ticker)} is carrying revenue growth of ${(facts.revenueGrowth * 100).toFixed(1)}%, an operating margin of ${(facts.operatingMargin * 100).toFixed(1)}%, and an estimate revision of ${(facts.analystRevision * 100).toFixed(1)}%.`
+      : `${tickerLabel(asset.ticker)} should be read against the market headline, not on its own.`;
     const magnitude = Number((picked.story.sign * size).toFixed(4));
     return {
       scope: "company" as const,

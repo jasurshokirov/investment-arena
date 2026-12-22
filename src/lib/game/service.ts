@@ -422,13 +422,15 @@ export async function advanceGame(viewer: Viewer, gameId: string, fromSessionInd
       });
       if (brief) {
         events = [
-          ...brief.events.map((event) => ({
-            ...event,
-            source: "ai" as const,
-            category: event.category ?? "market",
-            sentiment: event.sentiment ?? (event.magnitude >= 0 ? "positive" : "negative"),
-            durationSessions: event.durationSessions ?? 2,
-          })),
+          ...brief.events
+            .filter((event) => event.scope !== "company")
+            .map((event) => ({
+              ...event,
+              source: "ai" as const,
+              category: event.category ?? "market",
+              sentiment: event.sentiment ?? (event.magnitude >= 0 ? "positive" : "negative"),
+              durationSessions: event.durationSessions ?? 2,
+            })),
           ...companyEvents,
         ];
         marketBias = brief.marketBias;
