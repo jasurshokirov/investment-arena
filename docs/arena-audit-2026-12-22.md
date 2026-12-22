@@ -176,3 +176,7 @@ Not executed:
 - Finnhub and FRED remain unconnected.
 - No short selling, limit orders, or live filings.
 - Production still needs a deploy and a fresh live playtest before this can be called production-ready.
+
+## Follow-up
+
+The patched code was later deployed and a second live playtest was run. See `docs/arena-release-validation.md`. The release remains not ready while production rival decisions use the deterministic fallback.
